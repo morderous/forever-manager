@@ -35,8 +35,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Forever Manager")]
 [assembly: AssemblyDescription("Keeps WoW Forever addons up to date from the Forever pack")]
 [assembly: AssemblyCompany("morderous")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 namespace ForeverManager
 {
@@ -144,7 +144,7 @@ namespace ForeverManager
     // folder elsewhere and keeps the app off the Windows Run key.
     static class Core
     {
-        public const string Version = "1.2.0";
+        public const string Version = "1.2.1";
         public const string Author = "morderous";
         public const string AuthorUrl = "https://github.com/morderous";
         public const string KofiUrl = "https://ko-fi.com/morderous";
@@ -4396,9 +4396,46 @@ namespace ForeverManager
         static readonly Color CGreen = Color.FromArgb(100, 212, 124);
         static readonly Color CDev = Color.FromArgb(178, 144, 255);
 
-        static readonly int[] Widths = { 270, 92, 96, 96, 152, 84, 90, 34 };
+        static readonly int[] Widths = { 254, 92, 96, 112, 152, 84, 90, 34 };   // Latest: its source's mark before the version (1.2.1)
         static readonly string[] Titles = { "Addon", "Source", "Installed", "Latest", "State", "Updated", "Auto update", "" };
         const int ColSource = 1, ColInstalled = 2, ColLatest = 3, ColState = 4, ColUpdated = 5, ColAuto = 6, ColCross = 7;
+        // The widths the columns after Addon take (Source to Auto update), from
+        // settings.ini's "columns" ("92,96,112,152,84,90,0", at 96 dpi; the last
+        // number the room left at the end, see ColumnGap): each one not a
+        // number, or out of 40 to 600, its usual width. Since 1.2.1.
+        public static int[] ColumnWidths(string kept)
+        {
+            int[] widths = (int[])Widths.Clone();
+            string[] parts = (kept ?? "").Split(',');
+            for (int i = 1; i < ColCross && i - 1 < parts.Length; i++)
+            {
+                int w;
+                if (int.TryParse(parts[i - 1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out w) && w >= MinColumn && w <= MaxColumn) widths[i] = w;
+            }
+            return widths;
+        }
+
+        public static string ColumnSetting(int[] widths, int gap)
+        {
+            List<string> parts = new List<string>();
+            for (int i = 1; i < ColCross; i++) parts.Add(widths[i].ToString(CultureInfo.InvariantCulture));
+            parts.Add(gap.ToString(CultureInfo.InvariantCulture));
+            return string.Join(",", parts.ToArray());
+        }
+
+        // The room left at the end of the row when Addon was made narrower (0 to
+        // 3000 at 96 dpi; anything else 0): kept in the ×'s column, so a column
+        // made wider later takes it, and Addon alone follows the window's size.
+        public static int ColumnGap(string kept)
+        {
+            string[] parts = (kept ?? "").Split(',');
+            int gap;
+            if (parts.Length >= ColCross && int.TryParse(parts[ColCross - 1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out gap) && gap >= 0 && gap <= 3000) return gap;
+            return 0;
+        }
+
+        const int MinColumn = 40, MaxColumn = 600;
+
         // The columns whose title sorts the list when clicked, and the name each goes by in settings.ini ("sort").
         static readonly string[] SortKeys = { "name", "source", null, null, "state", "updated", "auto", null };
         static readonly Color CGitHub = Color.FromArgb(200, 204, 212), CCurse = Color.FromArgb(240, 140, 70), CSpoken = Color.FromArgb(180, 140, 255);
@@ -4413,6 +4450,47 @@ namespace ForeverManager
         public static string SourceWord(TrackedAddon a)
         {
             return a.FromSpoken ? "Spoken" : a.FromCurse ? "CurseForge" : a.Private ? "Forever" : "GitHub";
+        }
+
+        // Where its newest version comes from (the Latest column's mark), which
+        // Source does not say: that is where the copy in AddOns came from.
+        // Null before a check found it.
+        public static string LatestFrom(TrackedAddon a)
+        {
+            Release r = a.Latest;
+            if (r == null) return null;
+            if (a.IsCurse || r.FileId > 0) return "CurseForge";
+            if (r.Spoken != null) return "Spoken";
+            return a.Private ? "Forever" : "GitHub";
+        }
+
+        // The Latest cell's tip: the version and where it comes from.
+        public static string LatestTip(TrackedAddon a)
+        {
+            string from = LatestFrom(a);
+            if (from == null || a.Known == null) return null;
+            string where = from == "Spoken" ? "Spoken's server" : from == "Forever" ? "the Forever pack" : from;
+            return VersionText(a, a.Known) + " comes from " + where + (a.UpdateWaits ? ": an update for the " + VersionText(a, a.Tag) + " installed" : "");
+        }
+
+        static Color SourceColour(string from)
+        {
+            return from == "Spoken" ? CSpoken : from == "CurseForge" ? CCurse : from == "Forever" ? CGold : CGitHub;
+        }
+
+        // The mark before the Latest version: a little rounded square in the
+        // Source tags' look, its source's first letter in its colour.
+        void DrawSourceMark(Graphics g, string from, Rectangle box)
+        {
+            Color colour = SourceColour(from);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath shape = Rounded(new RectangleF(box.X + 0.5f, box.Y + 0.5f, box.Width - 1, box.Height - 1), Math.Max(2f, box.Height / 4.5f)))
+            {
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(36, colour))) g.FillPath(fill, shape);
+                using (Pen rim = new Pen(Color.FromArgb(170, colour))) g.DrawPath(rim, shape);
+            }
+            g.SmoothingMode = SmoothingMode.None;
+            TextRenderer.DrawText(g, from.Substring(0, 1), markFont, box, colour, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
 
         // Under the line at the end of the list, whatever its order: not
@@ -4493,7 +4571,7 @@ namespace ForeverManager
         Rectangle normalBounds;             // where it is when neither maximized nor minimized
         DateTime checkedAt = DateTime.MinValue;
         readonly float k;
-        readonly Font bold, small;
+        readonly Font bold, small, markFont;
         List<TrackedAddon> addons;
         DateTime packAt = DateTime.MinValue;
         string packProblem;
@@ -4510,7 +4588,14 @@ namespace ForeverManager
         bool sortFlip;
         bool hideBelow, hoverLine;          // the not installed folded away under their line; the mouse on that line
         int belowCount;
-        string tipSaid;
+        string tipSaid, pillTip;
+        int dragEdge = -1, dragFrom, dragWidth, dragGap, hoverEdge = -1;   // a line after a title dragged; the one under the mouse
+        int gap;                            // the room left at the end of the row (in the ×'s column), Addon made narrower   // a line between titles dragged; the one under the mouse
+        bool dragged;
+        readonly PillBox versionPill = new PillBox();
+        Label tagline;
+        LinkLabel credit;
+        bool pillHot, selfAsked;            // the mouse on the pill's arrow; its click began this check
         readonly ToolTip tips = new ToolTip();
         readonly System.Windows.Forms.Timer disarm = new System.Windows.Forms.Timer { Interval = 4000 };
 
@@ -4547,6 +4632,7 @@ namespace ForeverManager
             Font = new Font("Segoe UI", 9f);
             bold = new Font("Segoe UI Semibold", 9.5f);
             small = new Font("Segoe UI", 8.25f);
+            markFont = new Font("Segoe UI", 6.5f, FontStyle.Bold);
             BackColor = CBack;
             ForeColor = CText;
             // Sizable and maximizable: the list grows, the rest keeps its anchors.
@@ -4690,17 +4776,24 @@ namespace ForeverManager
             SavePlace();
         }
 
-        // The Addon column takes the room the window gives; the others keep theirs.
+        // The Addon column takes the room the window gives; the others keep
+        // theirs, and the ×'s column the room left at the end (gap) beside its own.
         void FitColumns()
         {
             if (list.Columns.Count != Widths.Length) return;
             PlaceTop();
-            int others = 0;
-            for (int i = 1; i < Widths.Length; i++) others += list.Columns[i].Width;
             // As at the start: the room of a scroll bar given up, so a long list never scrolls sideways.
             if (list.Width <= 0) return;
-            int first = Math.Max(S(160), list.Width - SystemInformation.VerticalScrollBarWidth - others);
+            int others = 0, cross = S(Widths[ColCross]);
+            for (int i = 1; i < ColCross; i++) others += list.Columns[i].Width;
+            int room = list.Width - SystemInformation.VerticalScrollBarWidth - others - cross;
+            if (room - gap < S(160)) gap = Math.Max(0, room - S(160));
+            int first = Math.Max(S(160), room - gap);
+            // The one that gets narrower first: never wider than the list for a moment (a sideways scroll bar would stay).
+            if (first < list.Columns[0].Width) list.Columns[0].Width = first;
+            if (list.Columns[ColCross].Width != cross + gap) list.Columns[ColCross].Width = cross + gap;
             if (list.Columns[0].Width != first) list.Columns[0].Width = first;
+            PlaceTop();
             heads.Invalidate();
             list.Invalidate();
         }
@@ -4815,11 +4908,19 @@ namespace ForeverManager
         {
             Label title = new Label { Text = Core.Name, Font = new Font("Segoe UI Semibold", 15f), ForeColor = CText, AutoSize = true, Location = new Point(S(17), S(10)) };
             Controls.Add(title);
-            Label tagline = new Label { Text = "v" + Core.Version + "  ·  the Forever pack's WoW Forever addons, kept up to date", Font = small, ForeColor = CDim, AutoSize = true, Location = new Point(S(20), S(44)) };
+            // The version in a gold pill, its arrow end checking for a new one (since 1.2.1).
+            versionPill.Location = new Point(S(20), S(42));
+            versionPill.Height = S(18);
+            versionPill.Paint += delegate(object sender, PaintEventArgs e) { DrawPill(e.Graphics); };
+            versionPill.MouseMove += delegate(object sender, MouseEventArgs e) { PillHot(PillArrow().Contains(e.Location)); };
+            versionPill.MouseLeave += delegate { PillHot(false); };
+            versionPill.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left && PillArrow().Contains(e.Location)) PillClicked(); };
+            Controls.Add(versionPill);
+            tagline = new Label { Text = "·  the Forever pack's WoW Forever addons, kept up to date", Font = small, ForeColor = CDim, AutoSize = true, Location = new Point(S(20), S(44)) };
             Controls.Add(tagline);
             // Credits, quiet, after the subtitle: the name goes to its GitHub page.
-            LinkLabel credit = new LinkLabel { Text = "·  Made by morderous", Font = small, ForeColor = CDim, AutoSize = true };
-            credit.Location = new Point(tagline.Left + tagline.PreferredWidth + S(2), tagline.Top);
+            credit = new LinkLabel { Text = "·  Made by morderous", Font = small, ForeColor = CDim, AutoSize = true };
+            PlacePill();
             credit.LinkArea = new LinkArea(credit.Text.IndexOf("morderous"), "morderous".Length);
             credit.LinkColor = credit.ActiveLinkColor = credit.VisitedLinkColor = CAccent;
             credit.LinkBehavior = LinkBehavior.HoverUnderline;
@@ -4927,8 +5028,55 @@ namespace ForeverManager
             heads.Paint += PaintHeads;
             heads.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             heads.Resize += delegate { heads.Invalidate(); };
-            heads.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) SortBy(HeadAt(e.X)); };
-            heads.MouseMove += delegate(object sender, MouseEventArgs e) { int at = HeadAt(e.X); heads.Cursor = at >= 0 && SortKeys[at] != null ? Cursors.Hand : Cursors.Default; };
+            heads.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left && EdgeAt(e.X) < 0 && !dragged) SortBy(HeadAt(e.X)); dragged = false; };
+            // The line after a title: dragged, that column wider or narrower and the
+            // ones after it pushed along (the room for it comes from what was left at
+            // the end; Addon narrower leaves room there); double-clicked, back to its
+            // usual width (Addon: the whole row again).
+            heads.MouseDown += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left) return;
+                dragEdge = EdgeAt(e.X);
+                dragged = false;
+                if (dragEdge < 0) return;
+                dragFrom = e.X;
+                dragWidth = list.Columns[dragEdge].Width;
+                dragGap = gap;
+                heads.Capture = true;
+            };
+            heads.MouseMove += delegate(object sender, MouseEventArgs e)
+            {
+                if (dragEdge >= 0 && e.Button == MouseButtons.Left)
+                {
+                    dragged = dragged || Math.Abs(e.X - dragFrom) > 2;
+                    MoveEdge(dragEdge, e.X - dragFrom);
+                    return;
+                }
+                int edge = EdgeAt(e.X), at = HeadAt(e.X);
+                heads.Cursor = edge >= 0 ? Cursors.VSplit : at >= 0 && SortKeys[at] != null ? Cursors.Hand : Cursors.Default;
+                if (edge != hoverEdge) { hoverEdge = edge; heads.Invalidate(); }
+            };
+            heads.MouseUp += delegate
+            {
+                if (dragEdge >= 0 && dragged) SaveColumns();
+                dragEdge = -1;
+                heads.Capture = false;
+            };
+            heads.MouseLeave += delegate { if (hoverEdge >= 0 && dragEdge < 0) { hoverEdge = -1; heads.Invalidate(); } };
+            heads.MouseDoubleClick += delegate(object sender, MouseEventArgs e)
+            {
+                int edge = EdgeAt(e.X);
+                if (e.Button != MouseButtons.Left || edge < 0) return;
+                if (edge == 0) gap = 0;
+                else
+                {
+                    gap = Math.Max(0, gap - (S(Widths[edge]) - list.Columns[edge].Width));
+                    list.Columns[edge].Width = S(Widths[edge]);
+                }
+                FitColumns();
+                SaveColumns();
+                dragged = true;     // not a click on the title after it
+            };
             Controls.Add(heads);
 
             list.Location = new Point(S(20), S(156));
@@ -4946,7 +5094,10 @@ namespace ForeverManager
             list.OwnerDraw = true;
             list.SmallImageList = new ImageList { ImageSize = new Size(1, S(30)) };
             // The first column gives up the room of a scroll bar, so a long list never scrolls sideways.
-            for (int i = 0; i < Widths.Length; i++) list.Columns.Add(Titles[i], S(Widths[i]) - (i == 0 ? SystemInformation.VerticalScrollBarWidth : 0));
+            string keptColumns = shotMode ? "" : Core.Setting("columns", "");
+            int[] kept = ColumnWidths(keptColumns);
+            gap = S(ColumnGap(keptColumns));
+            for (int i = 0; i < Widths.Length; i++) list.Columns.Add(Titles[i], S(kept[i]) - (i == 0 ? SystemInformation.VerticalScrollBarWidth : 0));
             list.HandleCreated += delegate { try { Native.SetWindowTheme(list.Handle, "DarkMode_Explorer", null); } catch { } };
             list.DrawColumnHeader += delegate(object sender, DrawListViewColumnHeaderEventArgs e) { e.DrawDefault = false; };
             list.DrawItem += delegate(object sender, DrawListViewItemEventArgs e) { e.DrawDefault = false; };
@@ -5114,6 +5265,57 @@ namespace ForeverManager
                 x += list.Columns[i].Width;
             }
             using (Pen line = new Pen(CLine)) e.Graphics.DrawLine(line, 0, heads.Height - 1, heads.Width, heads.Height - 1);
+            // The lines between titles that can be dragged: faint, lit under the mouse.
+            int edgeX = 0;
+            for (int i = 0; i < ColCross && i < list.Columns.Count; i++)
+            {
+                edgeX += list.Columns[i].Width;
+                bool lit = i == hoverEdge || i == dragEdge;
+                int pad = lit ? S(3) : S(8);
+                using (Pen mark = new Pen(lit ? CAccent : CLine, lit ? Math.Max(2, S(2)) : 1))
+                    e.Graphics.DrawLine(mark, edgeX - 1, pad, edgeX - 1, heads.Height - 1 - pad);
+            }
+        }
+
+        // The line after a title near x (a few pixels either side): that
+        // column, Addon to Auto update; -1: none.
+        int EdgeAt(int x)
+        {
+            int left = 0;
+            for (int i = 0; i < ColCross; i++)
+            {
+                left += list.Columns[i].Width;
+                if (Math.Abs(x - left) <= S(4)) return i;
+            }
+            return -1;
+        }
+
+        // The line after column edge moved by dx from where the drag began: that
+        // column wider or narrower, the ones after it pushed along, the room
+        // left at the end giving or taking it. Addon never under 160, the others
+        // within 40 to 600; nothing past the end of the row.
+        void MoveEdge(int edge, int dx)
+        {
+            if (edge == 0)
+            {
+                dx = Math.Max(S(160) - dragWidth, Math.Min(dragGap, dx));
+                gap = dragGap - dx;
+            }
+            else
+            {
+                int width = Math.Max(S(MinColumn), Math.Min(Math.Min(S(MaxColumn), dragWidth + dragGap), dragWidth + dx));
+                gap = dragGap - (width - dragWidth);
+                list.Columns[edge].Width = width;
+            }
+            FitColumns();
+        }
+
+        void SaveColumns()
+        {
+            if (shotMode) return;
+            int[] now = new int[Widths.Length];
+            for (int i = 0; i < Widths.Length; i++) now[i] = (int)Math.Round(list.Columns[i].Width / k);
+            Core.SetSetting("columns", ColumnSetting(now, (int)Math.Round(gap / k)));
         }
 
         // The column whose title is at x on the header; -1 past the last.
@@ -5261,8 +5463,9 @@ namespace ForeverManager
 
         Rectangle CrossBox(Rectangle cell)
         {
+            // At the end of the row, whatever room was left beside it.
             int size = S(20);
-            return new Rectangle(cell.X + (cell.Width - size) / 2, cell.Y + (cell.Height - size) / 2, size, size);
+            return new Rectangle(cell.Right - (S(Widths[ColCross]) + size) / 2, cell.Y + (cell.Height - size) / 2, size, size);
         }
 
         // A button drawn on the list or its header: brighter under the mouse, dim when it cannot be used now.
@@ -5308,7 +5511,8 @@ namespace ForeverManager
             list.Cursor = ((cross != null || update != null) && !busy) || line ? Cursors.Hand : Cursors.Default;
             // Said at the mouse: the day and hour behind "5 d ago"; what a click on the line does.
             string tip = line ? (hideBelow ? "Click to show the addons that are not installed" : "Click to hide the addons that are not installed")
-                : a != null && a.Tag != null && a.InstalledAt != null && CellOf(item, ColUpdated).Contains(p) ? "Installed or updated on " + a.InstalledAt : null;
+                : a != null && a.Tag != null && a.InstalledAt != null && CellOf(item, ColUpdated).Contains(p) ? "Installed or updated on " + a.InstalledAt
+                : a != null && CellOf(item, ColLatest).Contains(p) ? LatestTip(a) : null;
             if (tip != tipSaid)
             {
                 tipSaid = tip;
@@ -5412,8 +5616,21 @@ namespace ForeverManager
                     TextRenderer.DrawText(e.Graphics, a.Tag != null ? VersionText(a, a.Tag) : a.Dev ? (a.Found != null && a.Found != "?" ? a.Found + " (dev)" : "dev copy") : (a.Found != null ? a.Found + " (by hand)" : "-"), Font, text, a.Tag != null ? CText : a.Dev ? CDev : CDim, flags);
                     break;
                 case ColLatest:
-                    TextRenderer.DrawText(e.Graphics, a.Known != null ? VersionText(a, a.Known) : "-", Font, text, CText, flags);
-                    break;
+                    {
+                        // Where the newest comes from, a mark before it; the version
+                        // gold and bold when it is an update for the one installed.
+                        string from = a.Known != null ? LatestFrom(a) : null;
+                        Rectangle words = text;
+                        if (from != null)
+                        {
+                            int side = S(13);
+                            DrawSourceMark(e.Graphics, from, new Rectangle(text.X, cell.Y + (cell.Height - side) / 2, side, side));
+                            words = new Rectangle(text.X + side + S(5), text.Y, Math.Max(0, text.Width - side - S(5)), text.Height);
+                        }
+                        bool due = a.UpdateWaits && !a.Missing;
+                        TextRenderer.DrawText(e.Graphics, a.Known != null ? VersionText(a, a.Known) : "-", due ? bold : Font, words, due ? CGold : CText, flags);
+                        break;
+                    }
                 case ColState:
                     {
                         if (armed == a && a.Tag != null)
@@ -5862,6 +6079,7 @@ namespace ForeverManager
             uninstallSel.Enabled = can && gone > 0;
             Tone(uninstallSel, gone > 0 ? CRed : CDim);
             checkButton.Enabled = !busy;
+            PlacePill();
             oldGo.Enabled = can;
             addButton.Enabled = !busy;
             curseButton.Enabled = !busy && CurseForge.On;
@@ -5931,6 +6149,8 @@ namespace ForeverManager
         void CheckAll(bool manual)
         {
             if (busy) return;
+            bool askedSelf = selfAsked;         // the pill's arrow began it
+            selfAsked = false;
             DateTime started = DateTime.Now;
             checkedAt = started;
             List<TrackedAddon> repos = addons.FindAll(a => Blocked(a) == null);
@@ -6043,7 +6263,11 @@ namespace ForeverManager
                 ShowSelf();
                 int fails = addons.Count(a => a.Problem != null), updates = addons.Count(a => a.UpdateWaits);
                 List<TrackedAddon> skipped = addons.FindAll(a => a.Tag != null && a.Latest != null && a.Latest.Skipped != null);
-                if (packProblem != null && Pack.Addons == null) Status("The Forever pack's list did not come: " + packProblem + ".", CRed);
+                // Asked by the pill's arrow: said of the Manager first.
+                if (askedSelf && selfFail != null) Status("The check for a new " + Core.Name + " failed: " + selfFail + ".", CRed);
+                else if (askedSelf && NewerReady()) Status(Core.Name + " v" + selfReady + " is ready: click the arrow by the version to restart and update.", CGold);
+                else if (askedSelf) Status("Checked at " + DateTime.Now.ToString("HH:mm") + ": " + Core.Name + " v" + Core.Version + " is the newest." + (updates > 0 ? " Addon updates are out too." : ""), CDim);
+                else if (packProblem != null && Pack.Addons == null) Status("The Forever pack's list did not come: " + packProblem + ".", CRed);
                 else if (fails > 0) Status(fails == 1 ? "The check failed for " + addons.First(a => a.Problem != null).Name + ": " + addons.First(a => a.Problem != null).Problem + "." : fails + " checks failed (see each one).", CRed);
                 else if (packProblem != null && manual) Status("The Forever pack's list did not come: " + packProblem + " (the copy kept is in use).", CRed);
                 else if (joined.Count > 0 && addons.Exists(a => a.Tag != null))
@@ -6093,6 +6317,104 @@ namespace ForeverManager
             Core.Log("recognize " + a.Repo + ": AddOns has " + string.Join(", ", seen.Folders ?? new string[0]) + ", matching none of " + seen.Compared + " release(s): a dev copy, left as it is");
         }
 
+        // The pill's words: the version, and a new one ready after it.
+        string PillWords()
+        {
+            return "v" + Core.Version + (NewerReady() ? "  ·  v" + selfReady + " ready" : "");
+        }
+
+        bool NewerReady()
+        {
+            return selfReady != null && Core.CompareVersions(selfReady, Core.Version) > 0;
+        }
+
+        // The arrow end: the part a click acts on.
+        Rectangle PillArrow()
+        {
+            int w = S(22);
+            return new Rectangle(versionPill.Width - w, 0, w, versionPill.Height);
+        }
+
+        // Sized to its words, the subtitle and credits after it; its tip said again.
+        void PlacePill()
+        {
+            if (credit == null) return;
+            int words = TextRenderer.MeasureText(PillWords(), bold, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+            versionPill.Width = S(9) + words + S(8) + S(22);
+            tagline.Location = new Point(versionPill.Right + S(5), S(44));
+            credit.Location = new Point(tagline.Left + tagline.PreferredWidth + S(2), tagline.Top);
+            string tip = busy ? "Checking..." : NewerReady()
+                ? Core.Name + " v" + selfReady + " is downloaded: click the arrow to restart and update."
+                : "This is " + Core.Name + " v" + Core.Version + ". Click the arrow to check for a new version.";
+            if (tip != pillTip) { pillTip = tip; tips.SetToolTip(versionPill, tip); }
+            versionPill.Invalidate();
+        }
+
+        void PillHot(bool hot)
+        {
+            versionPill.Cursor = hot && !busy ? Cursors.Hand : Cursors.Default;
+            if (hot == pillHot) return;
+            pillHot = hot;
+            versionPill.Invalidate();
+        }
+
+        // A new version ready: restart into it; else the same check as Check for updates.
+        void PillClicked()
+        {
+            if (busy) return;
+            if (NewerReady()) { RestartToUpdate(); return; }
+            selfAsked = true;
+            CheckAll(true);
+        }
+
+        // Gold, as the Forever tags: a rim and a light fill, the version in it,
+        // the arrow end parted by a line and lit under the mouse. Not the newest
+        // (a new one ready): the rim full gold, the arrow end filled, its arrow dark.
+        void DrawPill(Graphics g)
+        {
+            Rectangle all = new Rectangle(0, 0, versionPill.Width, versionPill.Height), arrow = PillArrow();
+            bool newer = NewerReady();
+            g.Clear(CBack);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath shape = Rounded(new RectangleF(0.5f, 0.5f, all.Width - 1, all.Height - 1), (all.Height - 1) / 2f))
+            {
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(36, CGold))) g.FillPath(fill, shape);
+                int glow = newer ? 255 : busy ? 0 : pillHot ? 90 : 20;
+                if (glow > 0)
+                {
+                    Region keep = g.Clip;
+                    g.SetClip(shape);
+                    using (SolidBrush lit = new SolidBrush(Color.FromArgb(glow, CGold))) g.FillRectangle(lit, arrow);
+                    g.Clip = keep;
+                }
+                using (Pen rim = new Pen(newer ? CGold : Color.FromArgb(150, CGold))) g.DrawPath(rim, shape);
+            }
+            g.SmoothingMode = SmoothingMode.None;
+            using (Pen part = new Pen(Color.FromArgb(150, CGold))) g.DrawLine(part, arrow.X, 1, arrow.X, all.Height - 2);
+            Rectangle words = new Rectangle(S(9), 0, Math.Max(0, arrow.X - S(9)), all.Height);
+            TextRenderer.DrawText(g, PillWords(), bold, words, CGold, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            DrawUpArrow(g, arrow, newer ? CBack : busy ? CDim : CGold);
+        }
+
+        // Our arrow: a filled head on a short stem, pointing up.
+        void DrawUpArrow(Graphics g, Rectangle box, Color colour)
+        {
+            float cx = box.X + box.Width / 2f, cy = box.Y + box.Height / 2f, h = box.Height * 0.56f, w = h * 0.95f;
+            float top = cy - h / 2, mid = top + h * 0.5f, bottom = cy + h / 2, stem = w * 0.34f;
+            PointF[] shape = {
+                new PointF(cx, top), new PointF(cx + w / 2, mid), new PointF(cx + stem / 2, mid), new PointF(cx + stem / 2, bottom),
+                new PointF(cx - stem / 2, bottom), new PointF(cx - stem / 2, mid), new PointF(cx - w / 2, mid) };
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (SolidBrush fill = new SolidBrush(colour)) g.FillPolygon(fill, shape);
+            g.SmoothingMode = SmoothingMode.None;
+        }
+
+        // A panel that paints without flicker.
+        class PillBox : Panel
+        {
+            public PillBox() { DoubleBuffered = true; ResizeRedraw = true; }
+        }
+
         // A new version of the Manager, ready: said under the list, once in the tray.
         void ShowSelf()
         {
@@ -6100,6 +6422,7 @@ namespace ForeverManager
             updateLink.Visible = newer;
             curseNote.Visible = !newer;
             if (restartItem != null) restartItem.Visible = newer;
+            PlacePill();
             if (!newer) return;
             updateLink.Text = "Restart to update to v" + selfReady;
             updateLink.Location = new Point(curseNote.Right - updateLink.PreferredWidth, curseNote.Top);
@@ -6682,6 +7005,17 @@ namespace ForeverManager
             // "-|uninstallsel" Install and Uninstall selected (no question),
             // "<name>|cross" its × twice, "<name>|cross1" once, through the
             // list's own click (the picture waits for the work it starts).
+            // FUM_SHOT_DRAG: lines after titles moved, one after the other ("0|-60,3|40":
+            // the one after Addon 60 to the left, then the one after Latest 40 to the right).
+            foreach (string move in Core.Env("FUM_SHOT_DRAG").Split(','))
+            {
+                string[] two = move.Split('|');
+                int edge, dx;
+                if (two.Length != 2 || !int.TryParse(two[0], out edge) || !int.TryParse(two[1], out dx) || edge < 0 || edge >= ColCross) continue;
+                dragWidth = list.Columns[edge].Width;
+                dragGap = gap;
+                MoveEdge(edge, S(dx));
+            }
             // FUM_SHOT_MARK: those rows' boxes clicked ("A,B").
             foreach (string name in Core.Env("FUM_SHOT_MARK").Split(','))
             {

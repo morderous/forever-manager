@@ -171,7 +171,7 @@ namespace ForeverManager
             Is(GitHub.Digest("sha256:AEBFA8A60EE1185760D5C4E779C1DCEB999E1897295D0CDBA90DC740242FFDF2") == "aebfa8a60ee1185760d5c4e779c1dceb999e1897295d0cdba90dc740242ffdf2", "digest");
             Is(GitHub.Digest("md5:12") == null, "other digest");
             Is(Core.CompareVersions("0.3.1", "0.2.5") > 0 && Core.CompareVersions("0.3.0", "0.3.0") == 0 && Core.CompareVersions("v0.10", "0.9.9") > 0 && Core.CompareVersions("0.2", "0.2.1") < 0, "versions");
-            Is(Core.Name == "Forever Manager" && Core.RunName == "ForeverManager" && Core.Version == "1.2.0", "its own name, Run key and version (" + Core.RunName + " " + Core.Version + ")");
+            Is(Core.Name == "Forever Manager" && Core.RunName == "ForeverManager" && Core.Version == "1.2.1", "its own name, Run key and version (" + Core.RunName + " " + Core.Version + ")");
             Is(Core.Home() == Path.Combine(root, "home") && Core.TestMode, "a test's folder, in test mode");
             Is(Pack.Owns("Morderous/Forever-Addons") && !Pack.Owns("morderous/foreverui") && !Pack.Owns(null), "the token is for the pack's repository alone");
             Environment.SetEnvironmentVariable("FUM_GAME_VERSION", "1.60.1.65432");
@@ -616,6 +616,19 @@ namespace ForeverManager
             Is(ordered("source", false) == "Charlie alpha Bravo Echo Gone Hand Absent Delta" && ordered("source", true) == "alpha Bravo Echo Gone Hand Charlie Absent Delta"
                 && MainForm.SourceWord(charlie) == "Forever" && MainForm.SourceWord(bravo) == "GitHub",
                 "by source: the Forever pack's own first, then GitHub, each by name (" + ordered("source", false) + ")");
+            charlie.Latest = new Release { Tag = "own/v1" };
+            bravo.Latest = new Release { Tag = "v1" };
+            Is(MainForm.LatestFrom(charlie) == "Forever" && MainForm.LatestFrom(bravo) == "GitHub" && MainForm.LatestFrom(alpha) == null,
+                "Latest's mark: the Forever pack's own, GitHub, none before a check");
+            Is(MainForm.LatestTip(bravo) == "1 comes from GitHub", "Latest's tip, up to date: where from only (" + MainForm.LatestTip(bravo) + ")");
+            charlie.Latest = bravo.Latest = null;
+            int[] widths = MainForm.ColumnWidths("100, 80,abc,700,39,90,77");
+            Is(widths[1] == 100 && widths[2] == 80 && widths[3] == 112 && widths[4] == 152 && widths[5] == 84 && widths[6] == 90 && widths[0] == 254 && widths[7] == 34,
+                "columns: kept widths taken, a bad or out of range one its usual, Addon and the × not kept (" + string.Join(",", widths.Select(w => w.ToString()).ToArray()) + ")");
+            Is(MainForm.ColumnSetting(widths, 77) == "100,80,112,152,84,90,77" && MainForm.ColumnWidths(null)[3] == 112 && MainForm.ColumnWidths("")[1] == 92,
+                "columns: written back as read, the room at the end last; nothing kept, the usual ones");
+            Is(MainForm.ColumnGap("100,80,112,152,84,90,77") == 77 && MainForm.ColumnGap("100,80,112,152,84,90") == 0 && MainForm.ColumnGap("1,2,3,4,5,6,-5") == 0 && MainForm.ColumnGap(null) == 0,
+                "columns: the room left at the end read; missing or bad, none");
             charlie.Private = false;
             Is(rows[0] == bravo && rows[1] == delta, "the list kept is left as it was");
             DateTime day = new DateTime(2026, 11, 23, 0, 10, 0);
@@ -857,7 +870,7 @@ namespace ForeverManager
             };
             return "{\"format\":1,\"updated\":\"2026-11-13T00:00:00Z\",\"releases\":["
                 + rel("foreverui/v0.1.6", "ForeverUI-0.1.6.zip", "foreverui/ForeverUI-0.1.6.zip", 5000, "2026-11-13T02:00:00Z") + ","
-                + rel("manager/v1.2.1", "ForeverManager-1.2.1.exe", "manager/ForeverManager-1.2.1.exe", 300000, "2026-11-13T01:00:00Z") + ","
+                + rel("manager/v1.2.2", "ForeverManager-1.2.2.exe", "manager/ForeverManager-1.2.2.exe", 300000, "2026-11-13T01:00:00Z") + ","
                 + rel("foreverui/v0.1.5", "ForeverUI-0.1.5.zip", "foreverui/ForeverUI-0.1.5.zip", 4000, "2026-11-12T01:00:00Z") + ","
                 + rel("forevermap/v0.7.5-fm.3", "ForeverMap-0.7.5-fm.3.zip", "forevermap/../ForeverMap-0.7.5-fm.3.zip", 4000, "2026-11-12T00:00:00Z") + ","
                 + rel("foreverguides/v0.1.17", "ForeverGuides-0.1.17.zip", "foreverguides/ForeverGuides-0.1.17.zip", 4000, "2026-11-11T00:00:00Z") + ","
@@ -904,7 +917,7 @@ namespace ForeverManager
                 List<Release> older = GitHub.Older(tracked, "foreverui/v0.1.6", 5).ToList();
                 Is(older.Count == 1 && older[0].Tag == "foreverui/v0.1.5" && Friends.Owns(older[0].ZipUrl), "an older version from the same manifest");
                 SelfUpdate.Offer self = SelfUpdate.Check();
-                Is(self != null && self.Version == "1.2.1" && self.Url == at + "manager/ForeverManager-1.2.1.exe" && self.Sha256 == new string('c', 64), "the Manager's own new version from the manifest");
+                Is(self != null && self.Version == "1.2.2" && self.Url == at + "manager/ForeverManager-1.2.2.exe" && self.Sha256 == new string('c', 64), "the Manager's own new version from the manifest");
                 Is(Throws(delegate { Net.Download(Friends.Home + "manifest.json", Path.Combine(root, "no.zip"), null, null, 0, false, FakeToken); }, "only through"),
                     "a private download only from the server's files (f/)");
                 Is(!Friends.Owns("https://friends.survivorui.com.evil.example/f/a.zip") && !Friends.Owns("http://friends.survivorui.com/f/a.zip"), "only the server's own https address counts");
@@ -1374,6 +1387,9 @@ namespace ForeverManager
                 Is(row.FromCurse && MainForm.SourceWord(row) == "CurseForge", "not installed, CurseForge's newer: its Source says CurseForge");
                 row.Tag = "p/v1.0"; row.TagCurse = false;
                 Is(!row.FromCurse && MainForm.SourceWord(row) == "GitHub", "installed from GitHub: its Source says GitHub");
+                Is(MainForm.LatestFrom(row) == "CurseForge", "installed from GitHub, CurseForge's newer: Latest's mark says CurseForge");
+                row.Known = cf.Tag;
+                Is(MainForm.LatestTip(row) != null && MainForm.LatestTip(row).Contains("comes from CurseForge") && MainForm.LatestTip(row).Contains("an update for"), "Latest's tip: CurseForge, an update");
             }
             finally
             {
@@ -1620,6 +1636,12 @@ namespace ForeverManager
                 Is(row.FromSpoken, "installed from the server: Spoken");
                 row.Tag = "q/v2.5.0"; row.TagSpoken = false;
                 Is(!row.FromSpoken && MainForm.SourceWord(row) == "GitHub", "installed from GitHub: GitHub");
+                Is(MainForm.LatestFrom(row) == "Spoken", "installed from GitHub, the server's newer: Latest's mark says Spoken");
+                row.Known = r.Tag;
+                Is(MainForm.LatestTip(row) != null && MainForm.LatestTip(row).Contains("comes from Spoken's server"), "Latest's tip: Spoken's server");
+                row.Latest = null;
+                Is(MainForm.LatestFrom(row) == null && MainForm.LatestTip(row) == null, "not checked yet: no mark, no tip");
+                row.Latest = r;
 
                 // Into AddOns.
                 string addons = Path.Combine(root, "spoken-game", "Interface", "AddOns");
