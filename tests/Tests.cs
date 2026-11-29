@@ -13,6 +13,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ForeverManager
 {
@@ -71,6 +72,7 @@ namespace ForeverManager
                     RollBack();
                     NotTheirs();
                     Store();
+                    OldGuides();
                     PackList();
                     OwnReleases();
                     FriendsServer();
@@ -169,7 +171,7 @@ namespace ForeverManager
             Is(GitHub.Digest("sha256:AEBFA8A60EE1185760D5C4E779C1DCEB999E1897295D0CDBA90DC740242FFDF2") == "aebfa8a60ee1185760d5c4e779c1dceb999e1897295d0cdba90dc740242ffdf2", "digest");
             Is(GitHub.Digest("md5:12") == null, "other digest");
             Is(Core.CompareVersions("0.3.1", "0.2.5") > 0 && Core.CompareVersions("0.3.0", "0.3.0") == 0 && Core.CompareVersions("v0.10", "0.9.9") > 0 && Core.CompareVersions("0.2", "0.2.1") < 0, "versions");
-            Is(Core.Name == "Forever Manager" && Core.RunName == "ForeverManager" && Core.Version == "1.1.3", "its own name, Run key and version (" + Core.RunName + " " + Core.Version + ")");
+            Is(Core.Name == "Forever Manager" && Core.RunName == "ForeverManager" && Core.Version == "1.2.0", "its own name, Run key and version (" + Core.RunName + " " + Core.Version + ")");
             Is(Core.Home() == Path.Combine(root, "home") && Core.TestMode, "a test's folder, in test mode");
             Is(Pack.Owns("Morderous/Forever-Addons") && !Pack.Owns("morderous/foreverui") && !Pack.Owns(null), "the token is for the pack's repository alone");
             Environment.SetEnvironmentVariable("FUM_GAME_VERSION", "1.60.1.65432");
@@ -425,6 +427,113 @@ namespace ForeverManager
             // ForeverUI Manager's polestar.guide guides are not read here.
             Core.WriteAll(Path.Combine(Core.Home(), "addons.json"), "{\"format\":1,\"addons\":[{\"kind\":\"pack\",\"id\":\"lightforge\",\"tag\":\"1.0.0\",\"folders\":[\"PolestarPack_lightforge\"]}]}");
             Is(!ForeverManager.Store.Load().Exists(a => a.Repo != null && a.Repo.StartsWith("pack:")), "a polestar.guide guide row is left out");
+            Pack.Addons = null; Pack.Text = null;
+            FreshList();
+        }
+
+        // ForeverGuides 2's pack (1.2): every item optional and unticked, the
+        // old ForeverGuides and its packs gone from it, and its folders in
+        // AddOns offered for a move to a backup, never deleted.
+        static void OldGuides()
+        {
+            Is(OldForever.IsOld("ForeverGuides") && OldForever.IsOld("ForeverGuides_Nav_EK") && OldForever.IsOld("foreverguidespack_RXPPaid") && OldForever.IsOld("ForeverUI_XPBar"),
+                "the 1.x's folders, its packs and ForeverUI_XPBar are the old ones");
+            Is(!OldForever.IsOld("ForeverGuides2") && !OldForever.IsOld("ForeverGuides2_Route") && !OldForever.IsOld("ForeverGuides2_Nav_EK") && !OldForever.IsOld("ForeverUI")
+                && !OldForever.IsOld("ForeverUI_Trainer") && !OldForever.IsOld("ForeverMap") && !OldForever.IsOld("PolestarPack_x") && !OldForever.IsOld(""),
+                "ForeverGuides 2's folders and the rest are not");
+            Pack.Addons = null; Pack.Text = null;
+            Is(!OldForever.Due(), "nothing said before the pack is read");
+            Pack.Use(PackText(), false);
+            Is(!OldForever.Due(), "nothing said while the pack still has the 1.x (it would come back)");
+            FreshList();
+            Pack.Use(File.ReadAllText(Fixture("pack-fg2.json"), Encoding.UTF8), false);
+            Is(OldForever.Due(), "said with the pack of ForeverGuides 2");
+            KnownRepo[] items = KnownRepo.Addons();
+            Is(items.Length == 14 && items.All(k => !k.Required && !k.Ticked), "the new pack: 14 items, none required, none ticked");
+            Is(items.Any(k => k.Private && k.Series == "^foreverguides2/v\\d" && k.Zip == "ForeverGuides2-*.zip" && k.Title == "ForeverGuides 2")
+                && !items.Any(k => k.Private && OldForever.OldItem(k.Series)), "ForeverGuides 2 in it, the 1.x and its packs out");
+            Is(GitHub.Like("ForeverGuides2-0.1.0.zip", "ForeverGuides2-*.zip") && !GitHub.Like("ForeverGuides2-0.1.0.zip", "ForeverGuides-*.zip")
+                && !Regex.IsMatch("foreverguides2/v0.1.0", "^foreverguides/v\\d") && Regex.IsMatch("foreverguides2/v0.1.0", "^foreverguides2/v\\d"),
+                "the 1.x's zip and series never take ForeverGuides 2's");
+            List<TrackedAddon> fresh = ForeverManager.Store.Load();
+            Is(fresh.Count == 14 && fresh.All(a => !a.Want && !a.Required), "a new list: all on it, none ticked, none locked (" + fresh.Count + ")");
+
+            // A friend's list from the old pack: ForeverUI with the XP bar, the 1.x and its packs installed.
+            FreshList();
+            Pack.Use(PackText(), false);
+            List<TrackedAddon> list = ForeverManager.Store.Load();
+            TrackedAddon ui = list.Find(a => a.Title == "ForeverUI"), guides = list.Find(a => a.Title == "ForeverGuides"), packs = list.Find(a => a.Title == "ForeverGuides Packs"),
+                map = list.Find(a => a.Title == "ForeverMap");
+            Is(guides != null && guides.Required && packs != null && map != null && map.Required, "the old pack's list has the 1.x, required");
+            ui.Tag = "foreverui/v0.1.9"; ui.Folders = new[] { "ForeverUI", "ForeverUI_XPBar", "ForeverUI_Trainer" };
+            guides.Tag = "foreverguides/v0.3.1"; guides.Folders = new[] { "ForeverGuides", "ForeverGuides_Nav", "ForeverGuides_Guides_Orc" };
+            packs.Tag = "packs/v11"; packs.Folders = new[] { "ForeverGuidesPack_RXPPaid", "ForeverGuidesPack_ZygorPaid" };
+            map.Tag = "forevermap/v0.8.13-fm.8"; map.Folders = new[] { "ForeverMap" };
+            ForeverManager.Store.Save(list);
+            Pack.Use(File.ReadAllText(Fixture("pack-fg2.json"), Encoding.UTF8), false);
+            list = ForeverManager.Store.Load();
+            TrackedAddon fg2 = list.Find(a => a.Title == "ForeverGuides 2");
+            map = list.Find(a => a.Title == "ForeverMap");
+            Is(fg2 != null && !fg2.Want && !fg2.Required, "ForeverGuides 2 joins the list, not ticked");
+            Is(map != null && map.Tag != null && !map.Required, "ForeverMap stays installed, no longer required");
+            Is(list.Exists(a => a.Title == "ForeverGuides" && a.Tag != null && !a.Required) && list.Exists(a => a.Title == "ForeverGuides Packs" && a.Tag != null),
+                "the 1.x installed stays on the list (never taken out without a click)");
+
+            string game = Path.Combine(root, "old-game"), addons = Path.Combine(game, "Interface", "AddOns");
+            foreach (string f in new[] { "ForeverUI", "ForeverUI_XPBar", "ForeverUI_Trainer", "ForeverGuides", "ForeverGuides_Nav", "ForeverGuides_Guides_Orc", "ForeverGuides_Codex",
+                "ForeverGuidesPack_RXPPaid", "ForeverGuidesPack_ZygorPaid", "ForeverGuides2", "ForeverGuides2_Route", "ForeverMap" })
+            {
+                Directory.CreateDirectory(Path.Combine(addons, f));
+                File.WriteAllText(Path.Combine(addons, f, f + ".toc"), "## Title: " + f + "\n");
+            }
+            string[] old = OldForever.Find(addons);
+            Is(old.Length == 7 && old.Contains("ForeverGuides_Codex") && old.Contains("ForeverUI_XPBar") && !old.Contains("ForeverGuides2"),
+                "the 7 old folders found, one by hand among them (" + string.Join(",", old) + ")");
+            string into = OldForever.Backup(addons, old);
+            Is(into.StartsWith(Path.Combine(game, "Interface", OldForever.BackupFolder) + "\\") && Directory.Exists(into)
+                && old.All(f => File.Exists(Path.Combine(into, f, f + ".toc")) && !Directory.Exists(Path.Combine(addons, f))),
+                "each moved whole into Interface\\ForeverManager backup\\Old ForeverGuides <when>");
+            Is(new[] { "ForeverUI", "ForeverUI_Trainer", "ForeverGuides2", "ForeverGuides2_Route", "ForeverMap" }.All(f => Directory.Exists(Path.Combine(addons, f))),
+                "the others left in AddOns");
+            Is(OldForever.Find(addons).Length == 0, "nothing old found after");
+            Is(OldForever.Forget(list, old), "the list told");
+            ui = list.Find(a => a.Title == "ForeverUI");
+            Is(ui != null && ui.Tag != null && ui.Folders.Length == 2 && !ui.Folders.Contains("ForeverUI_XPBar"), "ForeverUI keeps its other folders (not Folders missing)");
+            Is(!list.Exists(a => a.Title == "ForeverGuides" || a.Title == "ForeverGuides Packs"), "the 1.x and its packs off the list");
+            string again = OldForever.Backup(addons, old);
+            Is(!Directory.Exists(again), "a second backup with nothing to move leaves no empty folder");
+
+            // A folder that cannot be moved: the ones moved go back.
+            Directory.CreateDirectory(Path.Combine(addons, "ForeverGuides"));
+            Directory.CreateDirectory(Path.Combine(addons, "ForeverGuides_Nav"));
+            string held = Path.Combine(addons, "ForeverGuides_Nav", "held.lua");
+            using (FileStream hold = new FileStream(held, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+                Is(Throws(delegate { OldForever.Backup(addons, new[] { "ForeverGuides", "ForeverGuides_Nav" }); }, "ForeverGuides_Nav")
+                    && Directory.Exists(Path.Combine(addons, "ForeverGuides")) && Directory.Exists(Path.Combine(addons, "ForeverGuides_Nav")),
+                    "a folder in use: refused, the moved ones back in AddOns");
+            Is(OldForever.Backup(addons, new[] { "ForeverMap", "..", "ForeverGuides" }) != null && Directory.Exists(Path.Combine(addons, "ForeverMap")) && !Directory.Exists(Path.Combine(addons, "ForeverGuides")),
+                "only old folders are ever moved");
+
+            // Delete backup: every "Old ForeverGuides *" to the Recycle Bin (FUM_TEST_BIN here), the backup folder after.
+            string[] backups = OldForever.Backups(addons);
+            Is(backups.Length == 2 && backups.Contains(into) && OldForever.BackupPath(addons) == Path.Combine(game, "Interface", OldForever.BackupFolder),
+                "the two backups made are the ones found (" + backups.Length + ")");
+            Is(OldForever.Size(new[] { into }) > 0, "the backup's size read");
+            string bin = Environment.GetEnvironmentVariable("FUM_TEST_BIN");
+            int inBin = Directory.Exists(bin) ? Directory.GetDirectories(bin).Length : 0;
+            string[] refused = OldForever.DeleteBackups(addons);
+            Is(refused.Length == 0 && !Directory.Exists(OldForever.BackupPath(addons)) && Directory.GetDirectories(bin).Length == inBin + 2,
+                "Delete backup: both to the Recycle Bin, the backup folder gone");
+            Is(Directory.Exists(Path.Combine(addons, "ForeverMap")) && OldForever.Backups(addons).Length == 0 && OldForever.DeleteBackups(addons).Length == 0,
+                "AddOns untouched; with no backup, nothing to do");
+
+            // Not installed, from the old pack: gone from the list once the new pack is read.
+            FreshList();
+            Pack.Use(PackText(), false);
+            ForeverManager.Store.Load();
+            Pack.Use(File.ReadAllText(Fixture("pack-fg2.json"), Encoding.UTF8), false);
+            list = ForeverManager.Store.Load();
+            Is(!list.Exists(a => OldForever.OldItem(a.Series)) && list.Exists(a => a.Title == "ForeverGuides 2"), "the 1.x not installed leaves the list");
             Pack.Addons = null; Pack.Text = null;
             FreshList();
         }
@@ -748,7 +857,7 @@ namespace ForeverManager
             };
             return "{\"format\":1,\"updated\":\"2026-11-13T00:00:00Z\",\"releases\":["
                 + rel("foreverui/v0.1.6", "ForeverUI-0.1.6.zip", "foreverui/ForeverUI-0.1.6.zip", 5000, "2026-11-13T02:00:00Z") + ","
-                + rel("manager/v1.1.4", "ForeverManager-1.1.4.exe", "manager/ForeverManager-1.1.4.exe", 300000, "2026-11-13T01:00:00Z") + ","
+                + rel("manager/v1.2.1", "ForeverManager-1.2.1.exe", "manager/ForeverManager-1.2.1.exe", 300000, "2026-11-13T01:00:00Z") + ","
                 + rel("foreverui/v0.1.5", "ForeverUI-0.1.5.zip", "foreverui/ForeverUI-0.1.5.zip", 4000, "2026-11-12T01:00:00Z") + ","
                 + rel("forevermap/v0.7.5-fm.3", "ForeverMap-0.7.5-fm.3.zip", "forevermap/../ForeverMap-0.7.5-fm.3.zip", 4000, "2026-11-12T00:00:00Z") + ","
                 + rel("foreverguides/v0.1.17", "ForeverGuides-0.1.17.zip", "foreverguides/ForeverGuides-0.1.17.zip", 4000, "2026-11-11T00:00:00Z") + ","
@@ -795,7 +904,7 @@ namespace ForeverManager
                 List<Release> older = GitHub.Older(tracked, "foreverui/v0.1.6", 5).ToList();
                 Is(older.Count == 1 && older[0].Tag == "foreverui/v0.1.5" && Friends.Owns(older[0].ZipUrl), "an older version from the same manifest");
                 SelfUpdate.Offer self = SelfUpdate.Check();
-                Is(self != null && self.Version == "1.1.4" && self.Url == at + "manager/ForeverManager-1.1.4.exe" && self.Sha256 == new string('c', 64), "the Manager's own new version from the manifest");
+                Is(self != null && self.Version == "1.2.1" && self.Url == at + "manager/ForeverManager-1.2.1.exe" && self.Sha256 == new string('c', 64), "the Manager's own new version from the manifest");
                 Is(Throws(delegate { Net.Download(Friends.Home + "manifest.json", Path.Combine(root, "no.zip"), null, null, 0, false, FakeToken); }, "only through"),
                     "a private download only from the server's files (f/)");
                 Is(!Friends.Owns("https://friends.survivorui.com.evil.example/f/a.zip") && !Friends.Owns("http://friends.survivorui.com/f/a.zip"), "only the server's own https address counts");

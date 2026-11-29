@@ -35,8 +35,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Forever Manager")]
 [assembly: AssemblyDescription("Keeps WoW Forever addons up to date from the Forever pack")]
 [assembly: AssemblyCompany("morderous")]
-[assembly: AssemblyVersion("1.1.3.0")]
-[assembly: AssemblyFileVersion("1.1.3.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace ForeverManager
 {
@@ -144,7 +144,7 @@ namespace ForeverManager
     // folder elsewhere and keeps the app off the Windows Run key.
     static class Core
     {
-        public const string Version = "1.1.3";
+        public const string Version = "1.2.0";
         public const string Author = "morderous";
         public const string AuthorUrl = "https://github.com/morderous";
         public const string KofiUrl = "https://ko-fi.com/morderous";
@@ -880,6 +880,10 @@ namespace ForeverManager
                 if (!k.Ticked && !seen) { unticked.Add(k.Key); untickedMore = true; }
                 else if (k.Ticked && seen) { unticked.RemoveAll(o => TrackedAddon.SameKey(o, k.Key)); untickedMore = true; }
             }
+            // The old ForeverGuides and its packs, gone from the pack: a row not
+            // installed has nothing left to install. An installed one stays,
+            // for the window's offer to uninstall it.
+            if (OldForever.Due() && list.RemoveAll(a => a.Tag == null && a.Private && OldForever.OldItem(a.Series)) > 0) changed = true;
             // In the pack's order (ForeverUI first), the others after, as they were.
             List<TrackedAddon> before = new List<TrackedAddon>(list);
             Func<TrackedAddon, int> place = a => { int i = Array.FindIndex(items, k => a.Is(k)); return i >= 0 ? i : items.Length + before.IndexOf(a); };
@@ -1063,6 +1067,145 @@ namespace ForeverManager
 
     // WoW Forever on this computer: Battle.net puts it beside retail, in
     // World of Warcraft\_forever_, marked "wowf" in its .flavor.info.
+    // The old ForeverGuides (1.x), discontinued when ForeverGuides 2 came:
+    // its folders (ForeverGuides, ForeverGuides_*), its guide packs
+    // (ForeverGuidesPack_*) and ForeverUI_XPBar, which ForeverGuides 2 took
+    // over. Offered for uninstalling once the pack no longer lists them;
+    // nothing goes without a click. Uninstalled means moved to a backup
+    // folder beside AddOns, never deleted.
+    static class OldForever
+    {
+        public const string BackupFolder = "ForeverManager backup";
+
+        // The 1.x's release series in the pack's own repository.
+        static readonly string[] OldSeries = { "^foreverguides/", "^packs/" };
+
+        public static bool IsOld(string folder)
+        {
+            if (string.IsNullOrEmpty(folder)) return false;
+            return string.Equals(folder, "ForeverGuides", StringComparison.OrdinalIgnoreCase)
+                || folder.StartsWith("ForeverGuides_", StringComparison.OrdinalIgnoreCase)
+                || folder.StartsWith("ForeverGuidesPack_", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(folder, "ForeverUI_XPBar", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool OldItem(string series)
+        {
+            return series != null && OldSeries.Any(s => series.StartsWith(s, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // Said only once the pack in use is the one without the 1.x: with an
+        // older pack the 1.x is still required, and would come back.
+        public static bool Due()
+        {
+            KnownRepo[] items = Pack.Addons;
+            return items != null && !items.Any(k => k.Private && OldItem(k.Series));
+        }
+
+        // The old folders in AddOns, by name.
+        public static string[] Find(string addons)
+        {
+            if (string.IsNullOrEmpty(addons) || !Directory.Exists(addons)) return new string[0];
+            try
+            {
+                return Directory.GetDirectories(addons).Select(d => Path.GetFileName(d))
+                    .Where(f => IsOld(f) && Installer.SafeFolder(f)).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToArray();
+            }
+            catch (Exception why) { Core.Log("old ForeverGuides: " + why.Message); return new string[0]; }
+        }
+
+        // Each folder moved out of AddOns into one backup folder of its own
+        // ("<Interface>\ForeverManager backup\Old ForeverGuides <when>"); a
+        // folder in use puts back the ones moved. Returns the backup folder.
+        public static string Backup(string addons, string[] folders)
+        {
+            string parent = Path.GetDirectoryName(Path.GetFullPath(addons).TrimEnd('\\'));
+            string stamp = DateTime.Now.ToString("yyyy-MM-dd HHmmss"), into = Path.Combine(parent, BackupFolder, "Old ForeverGuides " + stamp);
+            for (int n = 2; Directory.Exists(into); n++) into = Path.Combine(parent, BackupFolder, "Old ForeverGuides " + stamp + " (" + n + ")");
+            Directory.CreateDirectory(into);
+            List<string> moved = new List<string>();
+            try
+            {
+                foreach (string f in folders ?? new string[0])
+                {
+                    if (!IsOld(f) || !Installer.SafeFolder(f)) continue;
+                    string there = Path.Combine(addons, f);
+                    if (!Directory.Exists(there)) continue;
+                    try { Directory.Move(there, Path.Combine(into, f)); }
+                    catch (Exception why) { throw new Exception(f + " could not be moved (in use? close WoW Forever and try again): " + why.Message); }
+                    moved.Add(f);
+                }
+            }
+            catch
+            {
+                foreach (string f in moved) try { Directory.Move(Path.Combine(into, f), Path.Combine(addons, f)); } catch { }
+                try { if (Directory.GetFileSystemEntries(into).Length == 0) Directory.Delete(into); } catch { }
+                throw;
+            }
+            if (moved.Count == 0) try { Directory.Delete(into); } catch { }
+            return into;
+        }
+
+        // The backup folder beside AddOns, and its backups of the old version.
+        public static string BackupPath(string addons)
+        {
+            return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(addons).TrimEnd('\\')), BackupFolder);
+        }
+
+        public static string[] Backups(string addons)
+        {
+            if (string.IsNullOrEmpty(addons)) return new string[0];
+            string at = BackupPath(addons);
+            try
+            {
+                return Directory.Exists(at) ? Directory.GetDirectories(at, "Old ForeverGuides *").OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToArray() : new string[0];
+            }
+            catch (Exception why) { Core.Log("old ForeverGuides backup: " + why.Message); return new string[0]; }
+        }
+
+        public static long Size(string[] folders)
+        {
+            long all = 0;
+            foreach (string folder in folders)
+                try { foreach (string f in Directory.GetFiles(folder, "*", SearchOption.AllDirectories)) all += new FileInfo(f).Length; }
+                catch { }
+            return all;
+        }
+
+        // Each backup to the Recycle Bin (the shell's delete with undo; Windows
+        // asks before deleting outright one too big for the bin); the backup
+        // folder itself goes once empty. The ones the bin refused are returned.
+        public static string[] DeleteBackups(string addons)
+        {
+            List<string> left = new List<string>();
+            foreach (string b in Backups(addons))
+                if (!Installer.ToBin(b)) left.Add(b);
+            try { string at = BackupPath(addons); if (Directory.Exists(at) && Directory.GetFileSystemEntries(at).Length == 0) Directory.Delete(at); } catch { }
+            return left.ToArray();
+        }
+
+        // The list after a backup: an addon whose folders all went is off the
+        // list (the 1.x and its packs: the pack no longer has them); one that
+        // lost some keeps the rest (ForeverUI without ForeverUI_XPBar).
+        // True when something changed.
+        public static bool Forget(List<TrackedAddon> list, string[] moved)
+        {
+            bool changed = false;
+            foreach (TrackedAddon a in list.ToList())
+            {
+                if (a.Folders == null || a.Folders.Length == 0) continue;
+                string[] left = a.Folders.Where(f => !moved.Contains(f, StringComparer.OrdinalIgnoreCase)).ToArray();
+                if (left.Length == a.Folders.Length) continue;
+                changed = true;
+                if (left.Length == 0) list.Remove(a);
+                else a.Folders = left;
+            }
+            // Not installed, from the pack's own repository, of the 1.x: nothing to install any more.
+            changed |= list.RemoveAll(a => a.Tag == null && a.Private && OldItem(a.Series)) > 0;
+            return changed;
+        }
+    }
+
     static class Game
     {
         public static string Folder()
@@ -4375,6 +4518,15 @@ namespace ForeverManager
         readonly Panel heads = new Panel(), detailBox = new Panel();
         readonly Label gameLine = new Label(), status = new Label(), details = new Label(), curseNote = new Label(), autoNote = new Label();
         readonly Button topUpdate = new Button();
+        // The offer to uninstall the old ForeverGuides: a band above the list while its folders are in AddOns.
+        readonly Panel oldBand = new Panel();
+        readonly Label oldHead = new Label(), oldWords = new Label();
+        readonly Button oldGo = new Button(), oldLater = new Button();
+        string[] oldFolders = new string[0];
+        string[] oldBackups = new string[0];  // said instead, once the old folders are gone
+        bool oldPutOff;                     // "Not now": until the next start
+        int oldShift;                       // how far the band pushes the list down now
+        const int OldBandHeight = 60;
         readonly LinkLabel repoLink = new LinkLabel(), changeLink = new LinkLabel(), openLink = new LinkLabel(), updateLink = new LinkLabel();
         readonly Button checkButton = new Button(), addButton = new Button(), curseButton = new Button(), removeButton = new Button(),
             installSel = new Button(), uninstallSel = new Button();
@@ -4719,6 +4871,55 @@ namespace ForeverManager
                 if (folder != null && Directory.Exists(folder)) Process.Start("explorer.exe", "\"" + folder + "\"");
             });
             openLink.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+            oldBand.Location = new Point(S(20), S(96));
+            oldBand.Size = new Size(S(740), S(OldBandHeight - 6));
+            oldBand.BackColor = CPanel;
+            oldBand.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            oldBand.Visible = false;
+            oldBand.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (Pen rim = new Pen(Color.FromArgb(150, CGold))) e.Graphics.DrawRectangle(rim, 0, 0, oldBand.Width - 1, oldBand.Height - 1);
+                using (SolidBrush edge = new SolidBrush(CGold)) e.Graphics.FillRectangle(edge, 0, 0, S(4), oldBand.Height);
+            };
+            Controls.Add(oldBand);
+            oldHead.Text = "The old ForeverGuides is discontinued.";
+            oldHead.Font = bold;
+            oldHead.ForeColor = CGold;
+            oldHead.AutoSize = true;
+            oldHead.UseMnemonic = false;
+            oldHead.Location = new Point(S(14), S(7));
+            oldBand.Controls.Add(oldHead);
+            oldWords.Font = small;
+            oldWords.ForeColor = CText;
+            oldWords.AutoEllipsis = true;
+            oldWords.UseMnemonic = false;
+            oldWords.Location = new Point(S(14), S(29));
+            oldWords.Size = new Size(S(440), S(18));
+            oldWords.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            oldBand.Controls.Add(oldWords);
+            Style(oldGo, "Uninstall the old version", 470, 12, 172, oldBand);
+            oldGo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            Tone(oldGo, CGold);
+            oldGo.Click += delegate { Disarm(); if (oldFolders.Length > 0) UninstallOld(); else DeleteOldBackup(); };
+            Style(oldLater, "Not now", 650, 12, 80, oldBand);
+            oldLater.Font = small;
+            oldLater.ForeColor = CDim;
+            oldLater.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            oldLater.Click += delegate
+            {
+                if (oldFolders.Length > 0)
+                {
+                    oldPutOff = true;
+                    ShowOld();
+                    Status("The old ForeverGuides stays for now; the offer comes back at the next start.");
+                    return;
+                }
+                string at = OldForever.BackupPath(AddOns());
+                Core.SetSetting("keepOldBackup", "1");
+                ShowOld();
+                Status("The backup stays in " + at + "; it is not offered again.");
+            };
 
             heads.Location = new Point(S(20), S(130));
             heads.Size = new Size(S(740), S(26));
@@ -5486,7 +5687,115 @@ namespace ForeverManager
             if (again == null && list.Items.Count > 0) again = list.Items[0];
             if (again != null) again.Selected = true;
             ShowPicked();
+            ShowOld();
             Buttons();
+        }
+
+        // The band over the list while the old ForeverGuides is in AddOns (and
+        // the pack no longer has it), unless put off until the next start.
+        void ShowOld()
+        {
+            oldFolders = game != null && !oldPutOff && OldForever.Due() ? OldForever.Find(AddOns()) : new string[0];
+            // Once they are gone: the backup, until it is deleted or kept for good.
+            oldBackups = game != null && oldFolders.Length == 0 && Core.Setting("keepOldBackup", "0") != "1" ? OldForever.Backups(AddOns()) : new string[0];
+            bool show = oldFolders.Length > 0 || oldBackups.Length > 0;
+            if (oldBackups.Length > 0)
+            {
+                oldHead.Text = "The old version is in a backup.";
+                oldHead.ForeColor = CText;
+                oldWords.Text = "Once ForeverGuides 2 works for you, the backup can go to the Recycle Bin.";
+                tips.SetToolTip(oldWords, OldForever.BackupPath(AddOns()));
+                oldGo.Text = "Delete backup";
+                Tone(oldGo, CRed);
+                tips.SetToolTip(oldGo, "Sends Interface\\" + OldForever.BackupFolder + " to the Recycle Bin.");
+                oldLater.Text = "Keep it";
+                tips.SetToolTip(oldLater, "Keeps the backup; this is not offered again.");
+            }
+            else if (show)
+            {
+                oldHead.ForeColor = CGold;
+                oldGo.Text = "Uninstall the old version";
+                Tone(oldGo, CGold);
+                oldLater.Text = "Not now";
+                tips.SetToolTip(oldLater, "");
+                bool guides = oldFolders.Any(f => !string.Equals(f, "ForeverUI_XPBar", StringComparison.OrdinalIgnoreCase));
+                bool bar = oldFolders.Any(f => string.Equals(f, "ForeverUI_XPBar", StringComparison.OrdinalIgnoreCase));
+                oldHead.Text = guides ? "The old ForeverGuides is discontinued." : "The old ForeverUI XP Bar is discontinued.";
+                oldWords.Text = (guides ? "ForeverGuides 2 replaces it." : "Its XP bar is now in ForeverGuides 2.")
+                    + " We suggest uninstalling it: moved to a backup, not deleted.";
+                tips.SetToolTip(oldWords, "The old version: " + (guides && bar ? "ForeverGuides, its guide packs and ForeverUI XP Bar" : guides ? "ForeverGuides and its guide packs" : "ForeverUI XP Bar")
+                    + " (" + oldFolders.Length + " folder(s) in AddOns). Uninstalling moves them to Interface\\" + OldForever.BackupFolder + ".");
+                tips.SetToolTip(oldGo, "Moves " + oldFolders.Length + " folder(s) from AddOns to Interface\\" + OldForever.BackupFolder + ".");
+            }
+            int shift = show ? S(OldBandHeight) : 0;
+            oldBand.Visible = show;
+            if (shift == oldShift) return;
+            int delta = shift - oldShift;
+            oldShift = shift;
+            heads.Top += delta;
+            list.SetBounds(list.Left, list.Top + delta, list.Width, Math.Max(S(40), list.Height - delta));
+            PlaceTop();
+        }
+
+        // One question, then the old folders out of AddOns into the backup folder.
+        void UninstallOld()
+        {
+            string[] folders = oldFolders;
+            if (busy || game == null || folders.Length == 0) return;
+            string names = folders.Length <= 12 ? string.Join("\n", folders.Select(f => "  " + f).ToArray())
+                : string.Join("\n", folders.Take(10).Select(f => "  " + f).ToArray()) + "\n  ... and " + (folders.Length - 10) + " more";
+            if (MessageBox.Show(this, "Uninstall the old version? These " + folders.Length + " folder(s) leave AddOns:\n\n" + names
+                + "\n\nThey are moved to a backup folder beside AddOns (Interface\\" + OldForever.BackupFolder + "), not deleted. Their settings (in WTF) stay."
+                + "\n\nForeverGuides 2 is installed on its own: tick it on the list.", "Uninstall the old version", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            if (!GameOpenOk("Uninstall")) return;
+            MoveOld(folders);
+        }
+
+        // One question, then the backup to the Recycle Bin.
+        void DeleteOldBackup()
+        {
+            string[] backups = oldBackups;
+            if (busy || game == null || backups.Length == 0) return;
+            string at = OldForever.BackupPath(AddOns());
+            if (MessageBox.Show(this, "Delete the backup of the old version (" + Bytes(OldForever.Size(backups)) + ")?\n\n  " + at
+                + "\n\nIt goes to the Recycle Bin. Windows may ask first, when it is too big for the bin.", "Delete backup", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            RemoveOldBackup();
+        }
+
+        void RemoveOldBackup()
+        {
+            string addonsFolder = AddOns();
+            Work("Deleting the backup of the old version...", delegate { return OldForever.DeleteBackups(addonsFolder); }, delegate(object result)
+            {
+                string[] left = (string[])result;
+                Fill();
+                Status(left.Length == 0 ? "The backup of the old version is in the Recycle Bin." : "The Recycle Bin refused the backup; it is still in " + OldForever.BackupPath(addonsFolder) + ".", left.Length == 0 ? CGreen : CGold);
+                Core.Log("old ForeverGuides backup deleted" + (left.Length > 0 ? ", left: " + string.Join(", ", left) : ""));
+            }, delegate(Exception why)
+            {
+                Fill();
+                Status("The backup was not deleted: " + why.Message, CRed);
+                Core.Log("old ForeverGuides backup not deleted: " + why);
+            });
+        }
+
+        void MoveOld(string[] folders)
+        {
+            string addonsFolder = AddOns();
+            Work("Moving the old version to a backup...", delegate { return OldForever.Backup(addonsFolder, folders); }, delegate(object result)
+            {
+                string into = (string)result;
+                if (OldForever.Forget(addons, folders)) Store.Save(addons);
+                waiting.RemoveAll(a => !addons.Contains(a));
+                Fill();
+                Status("The old version is uninstalled: its folders are in " + into + ".", CGreen);
+                Core.Log("old ForeverGuides moved to " + into + ": " + string.Join(", ", folders));
+            }, delegate(Exception why)
+            {
+                Fill();
+                Status("The old version was not uninstalled: " + why.Message, CRed);
+                Core.Log("old ForeverGuides not moved: " + why);
+            });
         }
 
         static string Day(string iso)
@@ -5553,6 +5862,7 @@ namespace ForeverManager
             uninstallSel.Enabled = can && gone > 0;
             Tone(uninstallSel, gone > 0 ? CRed : CDim);
             checkButton.Enabled = !busy;
+            oldGo.Enabled = can;
             addButton.Enabled = !busy;
             curseButton.Enabled = !busy && CurseForge.On;
             changeLink.Enabled = !busy;
@@ -6384,7 +6694,11 @@ namespace ForeverManager
             // Without their questions: what they put in and take out.
             if (click.Length == 2 && click[1] == "installsel") RunQueue(ToInstall(), false);
             if (click.Length == 2 && click[1] == "uninstallsel") UninstallQueue(ToUninstall(), 0);
-            bool bulk = click.Length == 2 && (click[1] == "all" || click[1] == "installsel" || click[1] == "uninstallsel");
+            // "-|old": the band's Uninstall the old version, without its question.
+            if (click.Length == 2 && click[1] == "old") MoveOld(oldFolders);
+            // "-|oldbackup": the band's Delete backup, without its question.
+            if (click.Length == 2 && click[1] == "oldbackup") RemoveOldBackup();
+            bool bulk = click.Length == 2 && (click[1] == "all" || click[1] == "installsel" || click[1] == "uninstallsel" || click[1] == "old" || click[1] == "oldbackup");
             if (target != null && !bulk)
             {
                 Rectangle spot = click[1] == "update" ? RowChip(CellOf(target, ColState), RowAction((TrackedAddon)target.Tag) ?? "Update") : CrossBox(CellOf(target, ColCross));

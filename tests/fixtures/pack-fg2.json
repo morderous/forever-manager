@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "Forever pack",
+  "addons": [
+    {"title": "ForeverUI", "series": "^foreverui/v\\d", "zip": "ForeverUI-*.zip", "ticked": false},
+    {"title": "ForeverGuides 2", "series": "^foreverguides2/v\\d", "zip": "ForeverGuides2-*.zip", "ticked": false},
+    {"title": "ForeverMap", "series": "^forevermap/v\\d", "zip": "ForeverMap-*.zip", "ticked": false},
+    {"repo": "EllesmereGaming/EllesmereUI", "title": "EllesmereUI", "ticked": false},
+    {"curseforge": 27328, "title": "Quest Completist", "ticked": false, "recommended": true},
+    {"curseforge": 1422985, "title": "AtlasLoot Classic Forever", "ticked": false, "recommended": true},
+    {"curseforge": 1707635, "title": "xeR's Forever Level & Dungeon Journal", "ticked": false, "recommended": true},
+    {"repo": "alexdia25/forever-quest-tint", "title": "Forever Quest Tint", "ticked": false, "recommended": true},
+    {"repo": "Peterodox/YUI-Dialogue", "title": "Dialogue UI", "ticked": false},
+    {"repo": "rusty-key/spoken-wow", "title": "Spoken", "series": "^spoken/v\\d", "zip": "Spoken-*.zip", "ticked": false},
+    {"repo": "rusty-key/spoken-wow", "title": "Spoken Quests Audio", "ticked": false, "series": "^quests-audio/v\\d", "zip": "SpokenQuestsAudioAll-*.zip", "spokenPacks": ["SpokenQuestsAudioShared", "SpokenQuestsAudioAlliance", "SpokenQuestsAudioHorde", "SpokenQuestsAudioGossip"]},
+    {"repo": "rusty-key/spoken-wow", "title": "Spoken Readables Audio", "ticked": false, "series": "^readables-audio/v\\d", "zip": "SpokenReadablesAudio-*.zip", "alsoCurseforge": 1701520, "spokenPacks": ["SpokenReadablesAudio"]},
+    {"repo": "rusty-key/spoken-wow", "title": "Spoken Places Audio", "ticked": false, "series": "^places-audio/v\\d", "zip": "SpokenPlacesAudio-*.zip", "alsoCurseforge": 1636532, "spokenPacks": ["SpokenPlacesAudio"]},
+    {"repo": "rusty-key/spoken-wow", "title": "Spoken Bosses Audio", "ticked": false, "series": "^bosses-audio/v\\d", "zip": "SpokenBossesAudio-*.zip", "spokenPacks": ["SpokenBossesAudio"]}
+  ]
+}
