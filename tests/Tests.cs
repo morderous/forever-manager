@@ -79,6 +79,8 @@ namespace ForeverManager
                     CursePick();
                     CurseFlow();
                     SelfUpdates();
+                    SpokenSigning();
+                    SpokenPacks();
                     Series();
                     NoZip();
                     WebPages();
@@ -87,6 +89,7 @@ namespace ForeverManager
                     Window();
                     if (args.Length > 0 && args[0] == "live") Live();
                     if (args.Length > 2 && args[0] == "zip") RealZip(args[1], int.Parse(args[2]));
+                    if (args.Length > 1 && args[0] == "spoken-real") SpokenReal(args[1]);
                 }
             }
             catch (Exception why)
@@ -166,7 +169,7 @@ namespace ForeverManager
             Is(GitHub.Digest("sha256:AEBFA8A60EE1185760D5C4E779C1DCEB999E1897295D0CDBA90DC740242FFDF2") == "aebfa8a60ee1185760d5c4e779c1dceb999e1897295d0cdba90dc740242ffdf2", "digest");
             Is(GitHub.Digest("md5:12") == null, "other digest");
             Is(Core.CompareVersions("0.3.1", "0.2.5") > 0 && Core.CompareVersions("0.3.0", "0.3.0") == 0 && Core.CompareVersions("v0.10", "0.9.9") > 0 && Core.CompareVersions("0.2", "0.2.1") < 0, "versions");
-            Is(Core.Name == "Forever Manager" && Core.RunName == "ForeverManager" && Core.Version == "1.1.2", "its own name, Run key and version (" + Core.RunName + " " + Core.Version + ")");
+            Is(Core.Name == "Forever Manager" && Core.RunName == "ForeverManager" && Core.Version == "1.1.3", "its own name, Run key and version (" + Core.RunName + " " + Core.Version + ")");
             Is(Core.Home() == Path.Combine(root, "home") && Core.TestMode, "a test's folder, in test mode");
             Is(Pack.Owns("Morderous/Forever-Addons") && !Pack.Owns("morderous/foreverui") && !Pack.Owns(null), "the token is for the pack's repository alone");
             Environment.SetEnvironmentVariable("FUM_GAME_VERSION", "1.60.1.65432");
@@ -745,7 +748,7 @@ namespace ForeverManager
             };
             return "{\"format\":1,\"updated\":\"2026-11-13T00:00:00Z\",\"releases\":["
                 + rel("foreverui/v0.1.6", "ForeverUI-0.1.6.zip", "foreverui/ForeverUI-0.1.6.zip", 5000, "2026-11-13T02:00:00Z") + ","
-                + rel("manager/v1.1.3", "ForeverManager-1.1.3.exe", "manager/ForeverManager-1.1.3.exe", 300000, "2026-11-13T01:00:00Z") + ","
+                + rel("manager/v1.1.4", "ForeverManager-1.1.4.exe", "manager/ForeverManager-1.1.4.exe", 300000, "2026-11-13T01:00:00Z") + ","
                 + rel("foreverui/v0.1.5", "ForeverUI-0.1.5.zip", "foreverui/ForeverUI-0.1.5.zip", 4000, "2026-11-12T01:00:00Z") + ","
                 + rel("forevermap/v0.7.5-fm.3", "ForeverMap-0.7.5-fm.3.zip", "forevermap/../ForeverMap-0.7.5-fm.3.zip", 4000, "2026-11-12T00:00:00Z") + ","
                 + rel("foreverguides/v0.1.17", "ForeverGuides-0.1.17.zip", "foreverguides/ForeverGuides-0.1.17.zip", 4000, "2026-11-11T00:00:00Z") + ","
@@ -792,7 +795,7 @@ namespace ForeverManager
                 List<Release> older = GitHub.Older(tracked, "foreverui/v0.1.6", 5).ToList();
                 Is(older.Count == 1 && older[0].Tag == "foreverui/v0.1.5" && Friends.Owns(older[0].ZipUrl), "an older version from the same manifest");
                 SelfUpdate.Offer self = SelfUpdate.Check();
-                Is(self != null && self.Version == "1.1.3" && self.Url == at + "manager/ForeverManager-1.1.3.exe" && self.Sha256 == new string('c', 64), "the Manager's own new version from the manifest");
+                Is(self != null && self.Version == "1.1.4" && self.Url == at + "manager/ForeverManager-1.1.4.exe" && self.Sha256 == new string('c', 64), "the Manager's own new version from the manifest");
                 Is(Throws(delegate { Net.Download(Friends.Home + "manifest.json", Path.Combine(root, "no.zip"), null, null, 0, false, FakeToken); }, "only through"),
                     "a private download only from the server's files (f/)");
                 Is(!Friends.Owns("https://friends.survivorui.com.evil.example/f/a.zip") && !Friends.Owns("http://friends.survivorui.com/f/a.zip"), "only the server's own https address counts");
@@ -1271,6 +1274,305 @@ namespace ForeverManager
             }
         }
 
+        static byte[] Hex(string hex)
+        {
+            byte[] b = new byte[hex.Length / 2];
+            for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(hex.Substring(2 * i, 2), 16);
+            return b;
+        }
+
+        // Ed25519 signing, for the tests' own signed answers (the app only checks).
+        static class Signer
+        {
+            static readonly System.Numerics.BigInteger P = System.Numerics.BigInteger.Pow(2, 255) - 19;
+            static readonly System.Numerics.BigInteger L = System.Numerics.BigInteger.Pow(2, 252) + System.Numerics.BigInteger.Parse("27742317777372353535851937790883648493");
+
+            static object Field(string name)
+            {
+                return typeof(Ed25519).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+            }
+
+            static System.Numerics.BigInteger[] Times(System.Numerics.BigInteger s)
+            {
+                return (System.Numerics.BigInteger[])typeof(Ed25519).GetMethod("Times", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                    .Invoke(null, new object[] { s, Field("B") });
+            }
+
+            static System.Numerics.BigInteger Num(byte[] b)
+            {
+                return new System.Numerics.BigInteger(b.Concat(new byte[] { 0 }).ToArray());
+            }
+
+            static byte[] Encode(System.Numerics.BigInteger[] p)
+            {
+                System.Numerics.BigInteger zi = System.Numerics.BigInteger.ModPow(p[2], P - 2, P);
+                System.Numerics.BigInteger x = (p[0] * zi % P + P) % P, y = (p[1] * zi % P + P) % P;
+                byte[] raw = y.ToByteArray(), out32 = new byte[32];
+                Array.Copy(raw, out32, Math.Min(32, raw.Length));
+                if (!x.IsEven) out32[31] |= 0x80;
+                return out32;
+            }
+
+            static byte[] Sha512(params byte[][] parts)
+            {
+                using (System.Security.Cryptography.SHA512 sha = System.Security.Cryptography.SHA512.Create())
+                    return sha.ComputeHash(parts.SelectMany(x => x).ToArray());
+            }
+
+            static System.Numerics.BigInteger Scalar(byte[] seed)
+            {
+                byte[] h = Sha512(seed).Take(32).ToArray();
+                h[0] &= 248; h[31] &= 127; h[31] |= 64;
+                return Num(h);
+            }
+
+            public static byte[] Public(byte[] seed) { return Encode(Times(Scalar(seed))); }
+
+            public static byte[] Sign(byte[] seed, byte[] message)
+            {
+                byte[] prefix = Sha512(seed).Skip(32).ToArray(), a = Public(seed);
+                System.Numerics.BigInteger r = Num(Sha512(prefix, message)) % L;
+                byte[] big = Encode(Times(r));
+                System.Numerics.BigInteger k = Num(Sha512(big, a, message)) % L;
+                System.Numerics.BigInteger s = (r + k * Scalar(seed)) % L;
+                byte[] sraw = s.ToByteArray(), s32 = new byte[32];
+                Array.Copy(sraw, s32, Math.Min(32, sraw.Length));
+                return big.Concat(s32).ToArray();
+            }
+        }
+
+        // Ed25519 against RFC 8032's test vectors (1.1.3).
+        static void SpokenSigning()
+        {
+            string[][] vectors =
+            {
+                new[] { "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "",
+                        "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b" },
+                new[] { "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72",
+                        "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00" },
+                new[] { "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7", "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82",
+                        "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a" },
+            };
+            for (int i = 0; i < vectors.Length; i++)
+            {
+                byte[] key = Hex(vectors[i][1]), msg = Hex(vectors[i][2]), sig = Hex(vectors[i][3]);
+                Is(Ed25519.Verify(key, msg, sig), "RFC 8032 test " + (i + 1) + ": its signature holds");
+                byte[] bad = (byte[])sig.Clone(); bad[5] ^= 1;
+                Is(!Ed25519.Verify(key, msg, bad), "RFC 8032 test " + (i + 1) + ": a bit changed in R, refused");
+                bad = (byte[])sig.Clone(); bad[40] ^= 1;
+                Is(!Ed25519.Verify(key, msg, bad), "RFC 8032 test " + (i + 1) + ": a bit changed in S, refused");
+                Is(!Ed25519.Verify(key, msg.Concat(new byte[] { 1 }).ToArray(), sig), "RFC 8032 test " + (i + 1) + ": another message, refused");
+                Is(Core.Hex(Signer.Public(Hex(vectors[i][0]))) == vectors[i][1] && Core.Hex(Signer.Sign(Hex(vectors[i][0]), msg)) == vectors[i][3], "the tests' signer gives RFC 8032's test " + (i + 1));
+            }
+            byte[] s1 = Hex(vectors[0][3]);
+            byte[] high = (byte[])s1.Clone();
+            // S + L: the same point, but S not below L (malleable): refused.
+            System.Numerics.BigInteger s = new System.Numerics.BigInteger(s1.Skip(32).Concat(new byte[] { 0 }).ToArray())
+                + System.Numerics.BigInteger.Pow(2, 252) + System.Numerics.BigInteger.Parse("27742317777372353535851937790883648493");
+            byte[] sb = s.ToByteArray();
+            Array.Clear(high, 32, 32);
+            Array.Copy(sb, 0, high, 32, Math.Min(32, sb.Length));
+            Is(!Ed25519.Verify(Hex(vectors[0][1]), new byte[0], high), "S not below L: refused");
+            Is(!Ed25519.Verify(new byte[31], new byte[0], s1) && !Ed25519.Verify(Hex(vectors[0][1]), new byte[0], new byte[63]), "a key or signature of the wrong length: refused");
+        }
+
+        // Spoken's server made up: a pack's files, signed lists, and what is asked.
+        class FakeSpoken
+        {
+            public readonly byte[] Seed = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+            public readonly Dictionary<string, byte[]> Blobs = new Dictionary<string, byte[]>();
+            public readonly Dictionary<string, string> Packs = new Dictionary<string, string>();   // id: its manifest's signed text
+            public readonly Dictionary<string, string> Revs = new Dictionary<string, string>();
+            public readonly List<string> Asked = new List<string>();
+            public string Generated = "2026-11-28T10:00:00.000Z";
+            public bool BreakIndex, BreakManifest;
+
+            public byte[] Key { get { return Signer.Public(Seed); } }
+
+            public string Envelope(string text)
+            {
+                return Json.Write(new Dictionary<string, object> { { "signed", text }, { "sig", Convert.ToBase64String(Signer.Sign(Seed, Encoding.UTF8.GetBytes(text))) } });
+            }
+
+            public void Put(string id, string rev, params string[] pathsAndTexts)
+            {
+                List<object> files = new List<object>();
+                for (int i = 0; i < pathsAndTexts.Length; i += 2)
+                {
+                    byte[] body = Encoding.UTF8.GetBytes(pathsAndTexts[i + 1]);
+                    string sha = Core.Sha256Of(body);
+                    Blobs[sha] = body;
+                    files.Add(new Dictionary<string, object> { { "path", pathsAndTexts[i] }, { "sha256", sha }, { "size", body.Length } });
+                }
+                Packs[id] = Json.Write(new Dictionary<string, object> { { "packId", id }, { "rev", rev }, { "fileCount", files.Count }, { "files", files } });
+                Revs[id] = rev;
+            }
+
+            public byte[] Get(string path)
+            {
+                Asked.Add(path);
+                if (path == "index-v2.json")
+                {
+                    Dictionary<string, object> packs = new Dictionary<string, object>();
+                    foreach (KeyValuePair<string, string> p in Packs)
+                        packs[p.Key] = new Dictionary<string, object> { { "rev", Revs[p.Key] }, { "manifestSha256", Core.Sha256Of(Encoding.UTF8.GetBytes(p.Value)) },
+                            { "requires", new Dictionary<string, object> { { "Spoken", ">=3.7.0" } } }, { "lang", "enUS" } };
+                    string text = Json.Write(new Dictionary<string, object> { { "generatedAt", Generated }, { "packs", packs } });
+                    string env = Envelope(text);
+                    if (BreakIndex) env = env.Replace("enUS", "deDE");
+                    return Encoding.UTF8.GetBytes(env);
+                }
+                foreach (KeyValuePair<string, string> p in Packs)
+                    if (path == "packs/" + p.Key + "/" + Revs[p.Key] + ".json")
+                        return Encoding.UTF8.GetBytes(Envelope(BreakManifest ? p.Value.Replace("\"files\"", "\"files\" ") : p.Value));
+                if (path.StartsWith("blobs/"))
+                {
+                    byte[] b;
+                    return Blobs.TryGetValue(path.Substring(6), out b) ? b : null;
+                }
+                return null;
+            }
+
+            public int BlobsAsked { get { return Asked.Count(p => p.StartsWith("blobs/")); } }
+        }
+
+        // Spoken's own server as a third source (1.1.3): signed lists, the
+        // newest of three, files by their sha256, only the changed ones downloaded.
+        static void SpokenPacks()
+        {
+            FakeSpoken server = new FakeSpoken();
+            SpokenServer.FakeKey = server.Key;
+            SpokenServer.FakeGet = server.Get;
+            string temp = Path.Combine(root, "spoken-temp");
+            Directory.CreateDirectory(temp);
+            try
+            {
+                Is(SpokenServer.SafePath("sounds/a.ogg") && !SpokenServer.SafePath("../a.ogg") && !SpokenServer.SafePath("a/../b.ogg") && !SpokenServer.SafePath("a\\b.ogg")
+                    && !SpokenServer.SafePath("CON.ogg") && !SpokenServer.SafePath("c:/x.ogg") && !SpokenServer.SafePath("a/") && !SpokenServer.SafePath("a. /b"),
+                    "a pack's paths: relative, by /, nothing that leaves its folder or Windows refuses");
+                Is(SpokenServer.SafeId("SpokenPlacesAudio") && !SpokenServer.SafeId("../x") && !SpokenServer.SafeId("Spoken Places") && !SpokenServer.SafeId(null), "a pack's id: one plain folder name");
+
+                server.Put("SpokenTestAudio", "20261125T124702Z",
+                    "SpokenTestAudio.toc", "## Title: Test\r\n## Version: 2.1.3\r\n",
+                    "sounds/a.ogg", "voice a", "sounds/b.ogg", "same voice", "sounds/c.ogg", "same voice", "tool.exe", "MZ");
+                Release r = SpokenServer.Latest(new[] { "SpokenTestAudio" });
+                Is(r.Tag == "spoken:2.1.3" && r.Spoken.Length == 1 && r.Spoken[0].Files.Count == 4 && r.Published == "2026-11-25T12:47:02Z" && r.Requires == ">=3.7.0" && r.ZipName == null,
+                    "the newest from Spoken's server: its .toc's version, its files (an .exe left out), its date and the Spoken it needs");
+                int asked = server.Asked.Count;
+                SpokenServer.Latest(new[] { "SpokenTestAudio" });
+                Is(server.Asked.Count == asked, "asked again within two minutes: nothing asked");
+                Is(Throws(delegate { SpokenServer.Latest(new[] { "SpokenNoSuchAudio" }); }, "has no SpokenNoSuchAudio"), "a pack the server does not list: said so");
+
+                SpokenServer.Forget();
+                server.BreakIndex = true;
+                Is(Throws(delegate { SpokenServer.Latest(new[] { "SpokenTestAudio" }); }, "signature"), "a list of packs changed after signing: refused");
+                server.BreakIndex = false;
+                SpokenServer.Forget();
+                SpokenServer.FakeKey = Signer.Public(new byte[32]);
+                Is(Throws(delegate { SpokenServer.Latest(new[] { "SpokenTestAudio" }); }, "signature"), "signed by another key: refused");
+                SpokenServer.FakeKey = server.Key;
+                SpokenServer.Forget();
+                server.BreakManifest = true;
+                Is(Throws(delegate { SpokenServer.Latest(new[] { "SpokenTestAudio" }); }, "not the one its list of packs names"), "a list of files that is not the one the list of packs names: refused");
+                server.BreakManifest = false;
+                SpokenServer.Forget();
+                server.Put("SpokenBadAudio", "1", "SpokenBadAudio.toc", "## Version: 1", "../escape.ogg", "x");
+                Is(Throws(delegate { SpokenServer.Latest(new[] { "SpokenBadAudio" }); }, "not taken"), "a file outside its folder: the whole pack refused");
+                server.Packs.Remove("SpokenBadAudio");
+                SpokenServer.Forget();
+
+                // The newest of three.
+                Func<string, Func<Release>> gh = tag => () => new Release { Tag = tag, ZipName = "X.zip" };
+                string[] ids = { "SpokenTestAudio" };
+                Is(GitHub.Newest(gh("p/v2.1.0"), -1, ids, null).Spoken != null, "Spoken's server newer: its packs taken");
+                Is(GitHub.Newest(gh("p/v3.0.0"), -1, ids, null).Tag == "p/v3.0.0", "GitHub newer: GitHub's");
+                Is(GitHub.Newest(gh("p/v2.1.3"), -1, ids, null).Spoken == null, "the same version: GitHub's zip");
+                Is(GitHub.Newest(gh("p/v2.1.3"), -1, ids, "spoken:2.1.3").Spoken != null, "the same version, the server's installed: the server's, nothing again");
+                Is(GitHub.Newest(() => { throw new Exception("GitHub down"); }, -1, ids, null).Spoken != null, "GitHub down: the server's");
+                Environment.SetEnvironmentVariable("FUM_NO_SPOKEN", "1");
+                Is(GitHub.Newest(gh("p/v2.1.0"), -1, ids, null).Tag == "p/v2.1.0", "the server off: GitHub's");
+                Environment.SetEnvironmentVariable("FUM_NO_SPOKEN", null);
+                SpokenServer.FakeGet = p => null;
+                SpokenServer.Forget();
+                Is(GitHub.Newest(gh("p/v2.1.0"), -1, ids, null).Tag == "p/v2.1.0", "the server down: GitHub's");
+                SpokenServer.FakeGet = server.Get;
+                SpokenServer.Forget();
+
+                // pack.json's spokenPacks.
+                KnownRepo[] listed = Pack.Parse("{\"format\":1,\"addons\":[{\"repo\":\"a/b\",\"series\":\"^q/v\",\"zip\":\"Q-*.zip\",\"spokenPacks\":[\"SpokenQuestsAudioShared\",\"SpokenQuestsAudioHorde\"]},"
+                    + "{\"repo\":\"c/d\",\"spokenPacks\":[\"ok\",\"../bad\"]},{\"series\":\"^own/v\",\"zip\":\"O-*.zip\",\"spokenPacks\":[\"SpokenX\"]}]}");
+                Is(listed.Length == 3 && listed[0].SpokenIds != null && listed[0].SpokenIds.Length == 2 && listed[1].SpokenIds == null && listed[2].SpokenIds == null,
+                    "spokenPacks: kept on a public GitHub entry; a bad name, or the pack's own repository, left out");
+                TrackedAddon row = TrackedAddon.ForItem(listed[0]);
+                Is(row.SpokenIds.Length == 2 && !row.FromSpoken && MainForm.SourceWord(row) == "GitHub", "its row: GitHub's until the server's is newer");
+                row.Latest = r;
+                Is(row.FromSpoken && MainForm.SourceWord(row) == "Spoken", "not installed, the server's newer: its Source says Spoken");
+                row.Tag = "spoken:2.1.3"; row.TagSpoken = true;
+                Is(row.FromSpoken, "installed from the server: Spoken");
+                row.Tag = "q/v2.5.0"; row.TagSpoken = false;
+                Is(!row.FromSpoken && MainForm.SourceWord(row) == "GitHub", "installed from GitHub: GitHub");
+
+                // Into AddOns.
+                string addons = Path.Combine(root, "spoken-game", "Interface", "AddOns");
+                Directory.CreateDirectory(addons);
+                int before = server.BlobsAsked;
+                Placed first = Installer.PutSpoken(addons, r, null, "SpokenTestAudio new", Installer.Foreign.Refuse, temp, delegate { });
+                string pack = Path.Combine(addons, "SpokenTestAudio");
+                Is(first.Folders.Length == 1 && File.ReadAllText(Path.Combine(pack, "sounds", "a.ogg")) == "voice a" && File.ReadAllText(Path.Combine(pack, "sounds", "c.ogg")) == "same voice"
+                    && File.ReadAllText(Path.Combine(pack, "sounds", "b.ogg")) == "same voice" && !File.Exists(Path.Combine(pack, "tool.exe")),
+                    "the server's pack in AddOns, file by file (an .exe left out)");
+                Is(server.BlobsAsked - before == 3, "a file used twice downloaded once (" + (server.BlobsAsked - before) + " asked)");
+                Is(!Directory.Exists(Path.Combine(temp, "spoken-SpokenTestAudio")), "the downloaded files' folder gone after");
+                string[] seen;
+                Is(Recognize.CompareSpoken(addons, r, out seen) == Recognize.Kind.Same && seen[0] == "SpokenTestAudio", "AddOns told the same as the server's pack");
+
+                // A new revision: only what changed comes down; a file it dropped goes.
+                server.Put("SpokenTestAudio", "20261201T000000Z",
+                    "SpokenTestAudio.toc", "## Title: Test\r\n## Version: 2.1.4\r\n",
+                    "sounds/a.ogg", "voice a, read again", "sounds/b.ogg", "same voice", "sounds/d.ogg", "new voice");
+                server.Generated = "2026-12-01T00:00:00.000Z";
+                SpokenServer.Forget();
+                Release r2 = SpokenServer.Latest(new[] { "SpokenTestAudio" });
+                Is(Recognize.CompareSpoken(addons, r2, out seen) == Recognize.Kind.Differs, "AddOns told apart from a newer revision");
+                before = server.BlobsAsked;
+                File.WriteAllText(Path.Combine(pack, "mine.txt"), "left by hand");
+                Placed second = Installer.PutSpoken(addons, r2, first.Folders, "SpokenTestAudio spoken:2.1.3", Installer.Foreign.Refuse, temp, delegate { });
+                Is(r2.Tag == "spoken:2.1.4" && File.ReadAllText(Path.Combine(pack, "sounds", "a.ogg")) == "voice a, read again" && File.ReadAllText(Path.Combine(pack, "sounds", "d.ogg")) == "new voice"
+                    && File.ReadAllText(Path.Combine(pack, "sounds", "b.ogg")) == "same voice" && !File.Exists(Path.Combine(pack, "sounds", "c.ogg")) && !File.Exists(Path.Combine(pack, "mine.txt")),
+                    "the new revision in: changed files new, dropped ones gone (the old folder to the bin)");
+                Is(server.BlobsAsked - before == 3, "only the changed files downloaded, with the .toc (" + (server.BlobsAsked - before) + " asked)");
+
+                // A folder of its name not put there by this app: asked before anything comes down.
+                string other = Path.Combine(root, "spoken-other", "AddOns");
+                Directory.CreateDirectory(Path.Combine(other, "SpokenTestAudio"));
+                before = server.BlobsAsked;
+                bool inTheWay = false;
+                try { Installer.PutSpoken(other, r2, null, "x", Installer.Foreign.Refuse, temp, delegate { }); }
+                catch (InTheWay) { inTheWay = true; }
+                Is(inTheWay && server.BlobsAsked == before, "a folder not ours in the way: asked, nothing downloaded");
+                // Said yes: what of it is the same is taken from it.
+                File.WriteAllText(Path.Combine(other, "SpokenTestAudio", "SpokenTestAudio.toc"), "## Title: Test\r\n## Version: 2.1.4\r\n");
+                Installer.PutSpoken(other, r2, null, "x", Installer.Foreign.Replace, temp, delegate { });
+                Is(server.BlobsAsked - before == 3 && File.ReadAllText(Path.Combine(other, "SpokenTestAudio", "sounds", "d.ogg")) == "new voice", "replaced with a yes: the file it had already not downloaded");
+
+                // A file that does not come as its list says: nothing changes.
+                SpokenServer.Forget();
+                server.Put("SpokenTestAudio", "20261202T000000Z", "SpokenTestAudio.toc", "## Version: 2.1.5", "sounds/e.ogg", "five");
+                server.Generated = "2026-12-02T00:00:00.000Z";
+                Release r3 = SpokenServer.Latest(new[] { "SpokenTestAudio" });
+                server.Blobs[Core.Sha256Of(Encoding.UTF8.GetBytes("five"))] = Encoding.UTF8.GetBytes("fake");
+                Is(Throws(delegate { Installer.PutSpoken(addons, r3, second.Folders, "y", Installer.Foreign.Refuse, temp, delegate { }); }, "did not come as its list says"), "a file with the wrong sha256: refused");
+                Is(File.ReadAllText(Path.Combine(pack, "sounds", "d.ogg")) == "new voice", "refused: AddOns as it was");
+            }
+            finally
+            {
+                SpokenServer.FakeGet = null;
+                SpokenServer.FakeKey = null;
+                SpokenServer.Forget();
+                Environment.SetEnvironmentVariable("FUM_NO_SPOKEN", null);
+            }
+        }
+
         // MainForm's word on a row, without a window.
         static string MainFormBlocked(TrackedAddon a)
         {
@@ -1403,7 +1705,40 @@ namespace ForeverManager
                 }
                 catch (Exception why) { Console.WriteLine("  Spoken " + p[0] + ": " + why.Message); Is(false, "Spoken " + p[0] + " asked"); }
             }
+            // Spoken's own server (1.1.3): its real signature, lists of files and .toc versions. No pack downloaded.
+            foreach (string[] p in new[] { new[] { "Places", "SpokenPlacesAudio" }, new[] { "Readables", "SpokenReadablesAudio" }, new[] { "Bosses", "SpokenBossesAudio" },
+                                           new[] { "Quests", "SpokenQuestsAudioShared,SpokenQuestsAudioAlliance,SpokenQuestsAudioHorde,SpokenQuestsAudioGossip" } })
+            {
+                try
+                {
+                    Release sp = SpokenServer.Latest(p[1].Split(','));
+                    Console.WriteLine("  Spoken's server, " + p[0] + ": " + sp.Tag + ", " + sp.Spoken.Sum(x => x.Files.Count) + " files, " + Core.Bytes(sp.Size) + ", needs Spoken " + sp.Requires);
+                    Is(sp.Tag.StartsWith(SpokenServer.TagPrefix) && sp.Spoken.Length == p[1].Split(',').Length && sp.Size > 0, "Spoken's server, " + p[0] + ": signed and read");
+                }
+                catch (Exception why) { Console.WriteLine("  Spoken's server, " + p[0] + ": " + why.Message); Is(false, "Spoken's server, " + p[0] + " asked"); }
+            }
         }
+        // A real pack of Spoken's server into a test AddOns (never the game's), twice: the second downloads nothing.
+        static void SpokenReal(string id)
+        {
+            string addons = Path.Combine(root, "real-spoken", "Interface", "AddOns"), temp = Path.Combine(root, "real-spoken-temp");
+            Directory.CreateDirectory(temp);
+            Release r = SpokenServer.Latest(new[] { id });
+            DateTime start = DateTime.Now;
+            Placed placed = Installer.PutSpoken(addons, r, null, id, Installer.Foreign.Refuse, temp, delegate { });
+            double took = (DateTime.Now - start).TotalSeconds;
+            int files = Directory.GetFiles(Path.Combine(addons, id), "*", SearchOption.AllDirectories).Length;
+            Console.WriteLine("  " + id + " " + r.Tag + ": " + files + " files, " + Core.Bytes(r.Size) + " in " + took.ToString("0") + " s");
+            Is(files == r.Spoken[0].Files.Count, "every file in");
+            string[] seen;
+            Is(Recognize.CompareSpoken(addons, r, out seen) == Recognize.Kind.Same, "AddOns the same as the server's, file by file");
+            start = DateTime.Now;
+            Installer.PutSpoken(addons, r, placed.Folders, id + " again", Installer.Foreign.Refuse, temp, delegate { });
+            Console.WriteLine("  again: " + (DateTime.Now - start).TotalSeconds.ToString("0.0") + " s, nothing downloaded");
+            Toc toc = Installer.ReadToc(Path.Combine(addons, id));
+            Is(toc != null && "spoken:" + toc.Version == r.Tag, "its .toc says " + r.Tag);
+        }
+
         static void RealZip(string zip, int expected)
         {
             string addons = Path.Combine(root, "real", "Interface", "AddOns");

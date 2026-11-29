@@ -35,8 +35,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Forever Manager")]
 [assembly: AssemblyDescription("Keeps WoW Forever addons up to date from the Forever pack")]
 [assembly: AssemblyCompany("morderous")]
-[assembly: AssemblyVersion("1.1.2.0")]
-[assembly: AssemblyFileVersion("1.1.2.0")]
+[assembly: AssemblyVersion("1.1.3.0")]
+[assembly: AssemblyFileVersion("1.1.3.0")]
 
 namespace ForeverManager
 {
@@ -84,6 +84,9 @@ namespace ForeverManager
 
         [DllImport("user32.dll")]
         public static extern bool SetProcessDPIAware();
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool CreateHardLink(string newFile, string existingFile, IntPtr security);
 
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr handle);
@@ -141,7 +144,7 @@ namespace ForeverManager
     // folder elsewhere and keeps the app off the Windows Run key.
     static class Core
     {
-        public const string Version = "1.1.2";
+        public const string Version = "1.1.3";
         public const string Author = "morderous";
         public const string AuthorUrl = "https://github.com/morderous";
         public const string KofiUrl = "https://ko-fi.com/morderous";
@@ -446,6 +449,7 @@ namespace ForeverManager
         public string[] Replaces;       // repositories it takes the place of: they stop being required while it is on
         public long CurseId = -1;       // a CurseForge project ("curseforge:<id>" as its Repo)
         public long AlsoCurse = -1;     // a public GitHub one also on CurseForge ("alsoCurseforge"): the newer of the two is taken
+        public string[] SpokenIds;      // a public GitHub one also on Spoken's server ("spokenPacks"): its packs there
 
         public bool IsCurse { get { return CurseId > 0; } }
 
@@ -585,6 +589,18 @@ namespace ForeverManager
                     if (also > 0 && also <= int.MaxValue) k.AlsoCurse = also;
                     else Core.Log("pack.json: " + (title ?? repo) + "'s alsoCurseforge is not a number, GitHub alone");
                 }
+                // Spoken's voice packs on its own server (Spoken Manager's
+                // source), at times ahead of both: its pack ids there, each a
+                // folder in AddOns. A Manager before 1.1.3 does not ask it.
+                if (d.ContainsKey("spokenPacks") && !k.Private)
+                {
+                    List<string> ids = new List<string>();
+                    bool bad = false;
+                    foreach (object o in Json.Arr(d, "spokenPacks"))
+                        if (SpokenServer.SafeId(o as string)) ids.Add((string)o); else bad = true;
+                    if (!bad && ids.Count > 0) k.SpokenIds = ids.ToArray();
+                    else Core.Log("pack.json: " + (title ?? repo) + "'s spokenPacks is not a list of pack names, Spoken's server not asked");
+                }
             }
             k.Required = Json.Bool(d, "required");
             k.Ticked = k.Required || !d.ContainsKey("ticked") || Json.Bool(d, "ticked");
@@ -619,9 +635,11 @@ namespace ForeverManager
         public long CurseId = -1;       // a CurseForge project's id
         public string Slug, Author;     // a CurseForge project's name in its link, and its author
         public bool TagCurse;           // a GitHub one also on CurseForge: the version installed came from CurseForge
+        public bool TagSpoken;          // a GitHub one also on Spoken's server: the version installed came from there
 
         // Not kept: this run's look.
         public long AlsoCurse = -1;     // the pack's word: a GitHub one also on CurseForge, the newer of the two taken
+        public string[] SpokenIds;      // the pack's word: a GitHub one also on Spoken's server, its pack ids there
         public Release Latest;
         public string Problem;          // why the last check failed
         public string Found;            // its version, when it is in AddOns but not put there by us
@@ -644,6 +662,15 @@ namespace ForeverManager
         {
             get { return IsCurse || (AlsoCurse > 0 && (Tag != null ? TagCurse : Latest != null && Latest.FileId > 0)); }
         }
+
+        // The same for Spoken's server.
+        public bool FromSpoken
+        {
+            get { return !IsCurse && SpokenIds != null && (Tag != null ? TagSpoken : Latest != null && Latest.Spoken != null); }
+        }
+
+        // More than one source asked: the newer version of them taken.
+        public bool Sources { get { return AlsoCurse > 0 || SpokenIds != null; } }
 
         // One entry per repository and series: Spoken and each of its voice
         // packs come from one repository. "owner/name", or "owner/name <series>"
@@ -703,6 +730,7 @@ namespace ForeverManager
             GuidesOnly = k.GuidesOnly;
             Replaces = k.Replaces;
             AlsoCurse = k.AlsoCurse;
+            SpokenIds = k.SpokenIds;
             Required = k.Required && !replaced;
             Recommended = k.Recommended;
             if (Required) Want = true;
@@ -768,6 +796,7 @@ namespace ForeverManager
                 a.Series = known.Series;
                 a.ZipPattern = known.Zip;
                 a.AlsoCurse = known.AlsoCurse;
+                a.SpokenIds = known.SpokenIds;
             }
             return a;
         }
@@ -966,6 +995,7 @@ namespace ForeverManager
                 a.Replaces = replaces.Count > 0 ? replaces.ToArray() : null;
                 a.ReplacedBy = Json.Str(d, "replacedBy");
                 a.TagCurse = Json.Bool(d, "tagCurse");
+                a.TagSpoken = Json.Bool(d, "tagSpoken");
             }
             if (Json.Str(d, "source") == "pack") a.Source = "pack";
             a.GuidesOnly = Json.Bool(d, "guidesOnly");
@@ -1008,6 +1038,7 @@ namespace ForeverManager
                     if (a.Replaces != null) d["replaces"] = a.Replaces;
                     if (a.ReplacedBy != null) d["replacedBy"] = a.ReplacedBy;
                     if (a.TagCurse && a.Tag != null) d["tagCurse"] = true;
+                    if (a.TagSpoken && a.Tag != null) d["tagSpoken"] = true;
                 }
                 if (a.Source != null) d["source"] = a.Source;
                 if (a.GuidesOnly) d["guidesOnly"] = true;
@@ -1176,6 +1207,8 @@ namespace ForeverManager
         public bool Test;              // a pre-release (on CurseForge: a beta or alpha file)
         public bool Private;            // from the pack's own repository: its zip comes through the API, with the token
         public long FileId = -1;        // CurseForge's file id
+        public SpokenServer.Pack[] Spoken;  // from Spoken's server: its packs' files, no zip
+        public string Requires;         // Spoken's server: the Spoken it needs (">=3.7.0")
         // A newer release left out because it cannot be installed (no zip,
         // most often its author's slip): its tag, why ("its release v0.7.3
         // has no zip") and that in a few words for the row ("has no zip").
@@ -1625,15 +1658,21 @@ namespace ForeverManager
         {
             if (a.IsCurse) return CurseForge.Latest(a.CurseId);
             if (a.Private || Pack.Owns(a.Repo)) return PrivateLatest(a.Repo, a.Series, a.ZipPattern, a.Betas);
-            if (a.AlsoCurse > 0 && CurseForge.On) return Newer(() => Latest(a.Repo, a.Series, a.ZipPattern, a.Betas), a.AlsoCurse, a.Tag);
+            if (Asks(a.AlsoCurse, a.SpokenIds)) return Newest(() => Latest(a.Repo, a.Series, a.ZipPattern, a.Betas), a.AlsoCurse, a.SpokenIds, a.Tag);
             return Latest(a.Repo, a.Series, a.ZipPattern, a.Betas);
+        }
+
+        // Another source to ask beside GitHub.
+        static bool Asks(long curseId, string[] spokenIds)
+        {
+            return (curseId > 0 && CurseForge.On) || (spokenIds != null && SpokenServer.On);
         }
 
         public static Release Latest(KnownRepo k)
         {
             if (k.IsCurse) return CurseForge.Latest(k.CurseId);
             if (k.Private) return PrivateLatest(k.Repo, k.Series, k.Zip, false);
-            if (k.AlsoCurse > 0 && CurseForge.On) return Newer(() => Latest(k.Repo, k.Series, k.Zip, false), k.AlsoCurse, null);
+            if (Asks(k.AlsoCurse, k.SpokenIds)) return Newest(() => Latest(k.Repo, k.Series, k.Zip, false), k.AlsoCurse, k.SpokenIds, null);
             return Latest(k.Repo, k.Series, k.Zip, false);
         }
 
@@ -1644,21 +1683,37 @@ namespace ForeverManager
         // answer: the other; neither: GitHub's reason.
         public static Release Newer(Func<Release> github, long curseId, string installed)
         {
-            Release gh = null, cf = null;
+            return Newest(github, curseId, null, installed);
+        }
+
+        // Since 1.1.3 Spoken's own server too ("spoken:2.1.3"). Of the same
+        // version, the one installed, else the first asked (GitHub, then
+        // CurseForge): a zip is one download.
+        public static Release Newest(Func<Release> github, long curseId, string[] spokenIds, string installed)
+        {
+            List<Release> got = new List<Release>();
             Exception ghWhy = null;
-            try { gh = github(); }
-            catch (Exception why) { ghWhy = why; Core.Log("GitHub side of CurseForge " + curseId + ": " + why.Message); }
-            try { cf = CurseForge.Latest(curseId); }
-            catch (Exception why) { Core.Log("CurseForge side (" + curseId + "): " + why.Message); }
-            if (cf == null)
+            try { got.Add(github()); }
+            catch (Exception why) { ghWhy = why; Core.Log("GitHub side of " + (curseId > 0 ? "CurseForge " + curseId : string.Join(", ", spokenIds ?? new string[0])) + ": " + why.Message); }
+            if (curseId > 0 && CurseForge.On)
             {
-                if (gh == null) throw ghWhy;
-                return gh;
+                try { got.Add(CurseForge.Latest(curseId)); }
+                catch (Exception why) { Core.Log("CurseForge side (" + curseId + "): " + why.Message); }
             }
-            if (gh == null) return cf;
-            int order = Core.CompareVersions(VersionIn(cf.Tag), VersionIn(gh.Tag));
-            if (order > 0 || (order == 0 && installed != null && installed == cf.Tag)) return cf;
-            return gh;
+            if (spokenIds != null && SpokenServer.On)
+            {
+                try { got.Add(SpokenServer.Latest(spokenIds)); }
+                catch (Exception why) { Core.Log("Spoken's server side (" + string.Join(", ", spokenIds) + "): " + why.Message); }
+            }
+            got.RemoveAll(r => r == null);
+            if (got.Count == 0) throw ghWhy ?? new Exception("no source answered");
+            Release best = got[0];
+            foreach (Release r in got.Skip(1))
+            {
+                int order = Core.CompareVersions(VersionIn(r.Tag), VersionIn(best.Tag));
+                if (order > 0 || (order == 0 && installed != null && installed == r.Tag && installed != best.Tag)) best = r;
+            }
+            return best;
         }
 
         // The version in a tag or a CurseForge file's name: its last run of numbers with dots ("2.1.2").
@@ -2709,6 +2764,371 @@ namespace ForeverManager
         }
     }
 
+    // Ed25519 checking (RFC 8032), for the lists Spoken's server signs: .NET
+    // 4.8 has none. Checking only, never signing: nothing secret is held.
+    static class Ed25519
+    {
+        static readonly BigInteger P = BigInteger.Pow(2, 255) - 19;
+        static readonly BigInteger L = BigInteger.Pow(2, 252) + BigInteger.Parse("27742317777372353535851937790883648493");
+        static readonly BigInteger D = Mod(-121665 * Inv(121666));
+        static readonly BigInteger I = BigInteger.ModPow(2, (P - 1) / 4, P);
+        static readonly BigInteger[] B = BasePoint();
+
+        static BigInteger Mod(BigInteger x) { x %= P; return x.Sign < 0 ? x + P : x; }
+        static BigInteger Inv(BigInteger x) { return BigInteger.ModPow(Mod(x), P - 2, P); }
+
+        // n bytes from at, little-endian, as a number (never negative).
+        static BigInteger Num(byte[] b, int at, int n)
+        {
+            byte[] le = new byte[n + 1];
+            Array.Copy(b, at, le, 0, n);
+            return new BigInteger(le);
+        }
+
+        static BigInteger[] BasePoint()
+        {
+            BigInteger y = Mod(4 * Inv(5));
+            BigInteger x = X(y, 0);
+            return new[] { x, y, BigInteger.One, Mod(x * y) };
+        }
+
+        // x from y and its sign bit; -1 when y is on no point of the curve.
+        static BigInteger X(BigInteger y, int sign)
+        {
+            if (y >= P) return BigInteger.MinusOne;
+            BigInteger x2 = Mod((y * y - 1) * Inv(D * y * y + 1));
+            if (x2.IsZero) return sign == 0 ? BigInteger.Zero : BigInteger.MinusOne;
+            BigInteger x = BigInteger.ModPow(x2, (P + 3) / 8, P);
+            if (!Mod(x * x - x2).IsZero) x = Mod(x * I);
+            if (!Mod(x * x - x2).IsZero) return BigInteger.MinusOne;
+            if ((int)(x & 1) != sign) x = P - x;
+            return x;
+        }
+
+        // Points in extended coordinates (X, Y, Z, T).
+        static BigInteger[] Add(BigInteger[] p, BigInteger[] q)
+        {
+            BigInteger a = Mod((p[1] - p[0]) * (q[1] - q[0])), b = Mod((p[1] + p[0]) * (q[1] + q[0]));
+            BigInteger c = Mod(2 * p[3] * q[3] * D), d = Mod(2 * p[2] * q[2]);
+            BigInteger e = b - a, f = d - c, g = d + c, h = b + a;
+            return new[] { Mod(e * f), Mod(g * h), Mod(f * g), Mod(e * h) };
+        }
+
+        static BigInteger[] Times(BigInteger s, BigInteger[] p)
+        {
+            BigInteger[] q = { BigInteger.Zero, BigInteger.One, BigInteger.One, BigInteger.Zero };
+            while (s.Sign > 0)
+            {
+                if (!s.IsEven) q = Add(q, p);
+                p = Add(p, p);
+                s >>= 1;
+            }
+            return q;
+        }
+
+        static bool Same(BigInteger[] p, BigInteger[] q)
+        {
+            return Mod(p[0] * q[2] - q[0] * p[2]).IsZero && Mod(p[1] * q[2] - q[1] * p[2]).IsZero;
+        }
+
+        static BigInteger[] Point(byte[] b, int at)
+        {
+            BigInteger y = Num(b, at, 32);
+            int sign = (int)((y >> 255) & 1);
+            y &= (BigInteger.One << 255) - 1;
+            BigInteger x = X(y, sign);
+            if (x.Sign < 0) return null;
+            return new[] { x, y, BigInteger.One, Mod(x * y) };
+        }
+
+        // A 64-byte signature of message by a 32-byte public key.
+        public static bool Verify(byte[] key, byte[] message, byte[] signature)
+        {
+            if (key == null || key.Length != 32 || signature == null || signature.Length != 64 || message == null) return false;
+            BigInteger[] a = Point(key, 0), r = Point(signature, 0);
+            if (a == null || r == null) return false;
+            BigInteger s = Num(signature, 32, 32);
+            if (s >= L) return false;
+            byte[] all = new byte[64 + message.Length];
+            Array.Copy(signature, 0, all, 0, 32);
+            Array.Copy(key, 0, all, 32, 32);
+            Array.Copy(message, 0, all, 64, message.Length);
+            BigInteger h;
+            using (SHA512 sha = SHA512.Create()) h = Num(sha.ComputeHash(all), 0, 64) % L;
+            return Same(Times(s, B), Add(r, Times(h, a)));
+        }
+    }
+
+    // Spoken's own server, where Spoken Manager takes its voice packs from
+    // (at times ahead of GitHub and CurseForge): a list of the packs signed
+    // with its author's ed25519 key (the one in Spoken Manager's source,
+    // packs-key.ts); each pack's list of files signed too and named in it by
+    // its sha256; each file at blobs/<sha256>. A pack is one folder in AddOns
+    // (SpokenPlacesAudio; Quests is four); its version is its .toc's. Nothing
+    // is taken that a signature or a hash does not vouch for.
+    static class SpokenServer
+    {
+        public const string Base = "https://packs.spoken.quest/";
+        public const string TagPrefix = "spoken:";
+        public const int Parallel = 6;
+        static readonly byte[] Key = KeyOf("MCowBQYDK2VwAyEAtiV14d1ANsreuZtPlaGdosc1ZUyk9QlC7I4KpXjNrA4=");
+
+        // Tests: the server's answers made up (a path under Base; null: not
+        // there), and the key they are signed with.
+        public static Func<string, byte[]> FakeGet = null;
+        public static byte[] FakeKey = null;
+
+        // FUM_NO_SPOKEN=1 (tests): the server is not asked.
+        public static bool On { get { return Core.Env("FUM_NO_SPOKEN") != "1"; } }
+
+        public static bool IsTag(string tag) { return tag != null && tag.StartsWith(TagPrefix, StringComparison.Ordinal); }
+
+        public class Item
+        {
+            public string Path, Sha256;
+            public long Size;
+        }
+
+        public class Pack
+        {
+            public string Id, Rev, Requires;
+            public List<Item> Files;
+            public long Size;
+        }
+
+        class Listed
+        {
+            public string Id, Rev, Sha, Requires;
+        }
+
+        static readonly object gate = new object();
+        static Dictionary<string, Listed> listed;
+        static string listedAt;         // its generatedAt
+        static DateTime askedAt;
+        static readonly Dictionary<string, Pack> packs = new Dictionary<string, Pack>();         // by id and rev
+        static readonly Dictionary<string, string> versions = new Dictionary<string, string>();  // a .toc's sha256: its version
+
+        public static void Forget()
+        {
+            lock (gate) { listed = null; listedAt = null; packs.Clear(); versions.Clear(); }
+        }
+
+        // The raw key: the last 32 bytes of its SubjectPublicKeyInfo.
+        static byte[] KeyOf(string spki)
+        {
+            byte[] der = Convert.FromBase64String(spki);
+            byte[] raw = new byte[32];
+            Array.Copy(der, der.Length - 32, raw, 0, 32);
+            return raw;
+        }
+
+        static byte[] Get(string path, long cap)
+        {
+            if (FakeGet != null)
+            {
+                byte[] given = FakeGet(path);
+                if (given == null) throw new Final("Spoken's server has no " + path);
+                if (given.Length > cap) throw new Final("Spoken's " + path + " is bigger than " + (cap / 1024) + " KB");
+                return given;
+            }
+            try
+            {
+                using (HttpWebResponse response = (HttpWebResponse)Net.Make(Base + path).GetResponse())
+                {
+                    if (!Net.SameOrigin(response.ResponseUri.AbsoluteUri, Base)) throw new Final("Spoken's server sent " + path + " to another host");
+                    using (Stream input = response.GetResponseStream()) return Net.ReadCapped(input, cap);
+                }
+            }
+            catch (WebException error)
+            {
+                HttpWebResponse response = error.Response as HttpWebResponse;
+                if (response != null)
+                    using (response)
+                        if (response.StatusCode == HttpStatusCode.NotFound) throw new Final("Spoken's server has no " + path);
+                throw;
+            }
+        }
+
+        // A signed answer's text, checked: {"signed": "<text>", "sig": "<base64>"},
+        // the signature over the text's UTF-8 bytes.
+        public static string Signed(byte[] body, string what)
+        {
+            Dictionary<string, object> d;
+            try { d = Json.Parse(Encoding.UTF8.GetString(body)) as Dictionary<string, object>; }
+            catch (Exception) { throw new Final("Spoken's " + what + " could not be read"); }
+            string text = d == null ? null : Json.Str(d, "signed"), sig = d == null ? null : Json.Str(d, "sig");
+            if (text == null || sig == null) throw new Final("Spoken's " + what + " is not signed");
+            byte[] signature;
+            try { signature = Convert.FromBase64String(sig); }
+            catch (FormatException) { throw new Final("Spoken's " + what + " has a broken signature"); }
+            if (!Ed25519.Verify(FakeKey ?? Key, Encoding.UTF8.GetBytes(text), signature))
+                throw new Final("Spoken's " + what + " does not carry its author's signature");
+            return text;
+        }
+
+        public static bool SafeId(string id)
+        {
+            return id != null && Regex.IsMatch(id, @"^[A-Za-z][A-Za-z0-9_]{0,63}$") && Installer.SafeFolder(id);
+        }
+
+        // A path inside a pack's folder: relative, by "/", no "..", no name Windows refuses.
+        public static bool SafePath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path.Length > 200 || path.IndexOfAny(new[] { '\\', ':' }) >= 0) return false;
+            foreach (string part in path.Split('/'))
+            {
+                if (part == "" || part == "." || part == ".." || part.EndsWith(".") || part.EndsWith(" ")
+                    || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+                if (Regex.IsMatch(part.Split('.')[0], @"^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$", RegexOptions.IgnoreCase)) return false;
+            }
+            return true;
+        }
+
+        // The list of packs, asked again after two minutes; never an older
+        // one than a list already read (a stale copy on the way).
+        static void Refresh()
+        {
+            if (listed != null && DateTime.UtcNow - askedAt < TimeSpan.FromMinutes(2)) return;
+            string text = Signed(Get("index-v2.json", 8L * 1048576), "list of packs");
+            Dictionary<string, object> d = Json.Parse(text) as Dictionary<string, object>;
+            Dictionary<string, object> all = d == null ? null : Json.Obj(d, "packs");
+            if (all == null) throw new Final("Spoken's list of packs holds none");
+            string at = Json.Str(d, "generatedAt");
+            askedAt = DateTime.UtcNow;
+            if (listed != null && listedAt != null && at != null && string.CompareOrdinal(at, listedAt) < 0) return;
+            Dictionary<string, Listed> found = new Dictionary<string, Listed>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, object> p in all)
+            {
+                Dictionary<string, object> e = p.Value as Dictionary<string, object>;
+                if (e == null || !SafeId(p.Key)) continue;
+                string rev = Json.Str(e, "rev"), sha = Json.Str(e, "manifestSha256");
+                if (rev == null || !Regex.IsMatch(rev, @"^[0-9A-Za-z]{1,40}$") || sha == null || !Regex.IsMatch(sha, "^[0-9a-f]{64}$")) continue;
+                Dictionary<string, object> requires = Json.Obj(e, "requires");
+                found[p.Key] = new Listed { Id = p.Key, Rev = rev, Sha = sha, Requires = requires == null ? null : Json.Str(requires, "Spoken") };
+            }
+            listed = found;
+            listedAt = at;
+        }
+
+        // A pack's list of files: signed, and the one its list of packs names by its sha256.
+        static Pack Manifest(Listed l)
+        {
+            Pack p;
+            if (packs.TryGetValue(l.Id + " " + l.Rev, out p)) return p;
+            string text = Signed(Get("packs/" + l.Id + "/" + l.Rev + ".json", 64L * 1048576), l.Id + " list of files");
+            if (Core.Sha256Of(Encoding.UTF8.GetBytes(text)) != l.Sha) throw new Final("Spoken's " + l.Id + " list of files is not the one its list of packs names");
+            Dictionary<string, object> d = Json.Parse(text) as Dictionary<string, object>;
+            if (d == null || Json.Str(d, "packId") != l.Id || Json.Str(d, "rev") != l.Rev) throw new Final("Spoken's " + l.Id + " list of files is another pack's");
+            p = new Pack { Id = l.Id, Rev = l.Rev, Requires = l.Requires, Files = new List<Item>() };
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (object o in Json.Arr(d, "files"))
+            {
+                Dictionary<string, object> f = o as Dictionary<string, object>;
+                string path = f == null ? null : Json.Str(f, "path"), sha = f == null ? null : Json.Str(f, "sha256");
+                long size = f == null || !f.ContainsKey("size") ? -1 : Json.Long(f, "size");
+                if (!SafePath(path) || sha == null || !Regex.IsMatch(sha, "^[0-9a-f]{64}$") || size < 0 || !seen.Add(path))
+                    throw new Final("Spoken's " + l.Id + " names a file that is not taken (" + (path ?? "no path") + ")");
+                if (!Installer.Takes(path)) continue;
+                p.Files.Add(new Item { Path = path, Sha256 = sha, Size = size });
+                p.Size += size;
+            }
+            if (TocOf(p) == null) throw new Final("Spoken's " + l.Id + " has no " + l.Id + ".toc");
+            packs[l.Id + " " + l.Rev] = p;
+            return p;
+        }
+
+        static Item TocOf(Pack p)
+        {
+            return p.Files.FirstOrDefault(f => string.Equals(f.Path, p.Id + ".toc", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // A pack's version, from its .toc (one small file, held by its hash).
+        static string Version(Pack p)
+        {
+            Item toc = TocOf(p);
+            string v;
+            if (versions.TryGetValue(toc.Sha256, out v)) return v;
+            byte[] body = Get("blobs/" + toc.Sha256, 1048576);
+            if (Core.Sha256Of(body) != toc.Sha256) throw new Final("Spoken's " + p.Id + ".toc is not the file its list names");
+            Match m = Regex.Match(Encoding.UTF8.GetString(body), @"^##\s*Version:\s*(\S+)", RegexOptions.Multiline);
+            if (!m.Success) throw new Final("Spoken's " + p.Id + ".toc says no version");
+            v = m.Groups[1].Value.Trim();
+            versions[toc.Sha256] = v;
+            return v;
+        }
+
+        // The newest of these packs on the server as one release
+        // ("spoken:2.1.3"), its version the first pack's (Quests' four go together).
+        public static Release Latest(string[] ids)
+        {
+            if (ids == null || ids.Length == 0) throw new Final("no Spoken pack named");
+            lock (gate)
+            {
+                Refresh();
+                List<Pack> got = new List<Pack>();
+                foreach (string id in ids)
+                {
+                    Listed l;
+                    if (!listed.TryGetValue(id, out l)) throw new Final("Spoken's server has no " + id);
+                    got.Add(Manifest(l));
+                }
+                string newest = got.Select(p => p.Rev).OrderBy(x => x, StringComparer.Ordinal).Last();
+                Release r = new Release
+                {
+                    Repo = "spoken",
+                    Tag = TagPrefix + Version(got[0]),
+                    PageUrl = "https://spoken.quest/",
+                    Published = Published(newest),
+                    Spoken = got.ToArray(),
+                    Size = got.Sum(p => p.Size),
+                    PickedBy = "Spoken's server (" + string.Join(", ", ids) + "), signed by its author, each file checked against its sha256"
+                };
+                foreach (Pack p in got)
+                    if (p.Requires != null && (r.Requires == null || Core.CompareVersions(Needs(p.Requires), Needs(r.Requires)) > 0)) r.Requires = p.Requires;
+                return r;
+            }
+        }
+
+        // ">=3.7.0": "3.7.0".
+        public static string Needs(string requires)
+        {
+            Match m = Regex.Match(requires ?? "", @"\d+(?:\.\d+)*");
+            return m.Success ? m.Value : null;
+        }
+
+        // A rev ("20261125T124702Z") as GitHub dates its releases.
+        static string Published(string rev)
+        {
+            Match m = Regex.Match(rev ?? "", @"^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$");
+            return m.Success ? m.Groups[1].Value + "-" + m.Groups[2].Value + "-" + m.Groups[3].Value + "T" + m.Groups[4].Value + ":" + m.Groups[5].Value + ":" + m.Groups[6].Value + "Z" : null;
+        }
+
+        // One file into path, checked against its sha256: three tries, a few
+        // seconds apart; what came before a stop is kept (path + ".part").
+        public static void Fetch(Item f, string path)
+        {
+            string part = path + ".part";
+            if (FakeGet != null)
+            {
+                byte[] given = FakeGet("blobs/" + f.Sha256);
+                if (given == null) throw new Final("Spoken's server has no file " + f.Path);
+                File.WriteAllBytes(part, given);
+            }
+            else
+            {
+                ServicePointManager.FindServicePoint(new Uri(Base)).ConnectionLimit = Parallel;
+                Net.Download(Base + "blobs/" + f.Sha256, part, null, Base, f.Size + 1, true);
+            }
+            if (new FileInfo(part).Length != f.Size || Core.Sha256Of(part) != f.Sha256)
+            {
+                try { File.Delete(part); } catch { }
+                throw new Final("Spoken's " + f.Path + " did not come as its list says (size or sha256)");
+            }
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(part, path);
+        }
+    }
+
     // The Manager's own new versions: releases of the pack's repository in
     // the series manager/v<version>, each with ForeverManager-<version>.exe,
     // read with the same call as the addons' (no call more). A newer one is
@@ -2956,6 +3376,9 @@ namespace ForeverManager
             if (addons == null || latest == null || !Directory.Exists(addons)) return null;
             Result result = new Result();
             IEnumerable<Release> older = a.IsCurse ? CurseForge.Older(a.CurseId, latest.FileId, Most)
+                // The newest from Spoken's server: the zips of GitHub (and CurseForge) after it.
+                : latest.Spoken != null
+                    ? GitHub.Older(a, null, Most).Concat(a.AlsoCurse > 0 && CurseForge.On ? CurseForge.Older(a.AlsoCurse, -1, Most) : new Release[0])
                 // Also on CurseForge: the files of both, the newest one's side first.
                 : a.AlsoCurse > 0 && CurseForge.On
                     ? (latest.FileId > 0
@@ -2964,13 +3387,23 @@ namespace ForeverManager
                 : GitHub.Older(a, latest.Tag, Most);
             foreach (Release r in new[] { latest }.Concat(older))
             {
-                List<ZipItem> index;
-                try { index = Index(r); }
-                catch (Exception why) { Core.Log("recognize " + a.Repo + " " + r.Tag + ": " + why.Message); index = null; }
-                if (index == null) { if (result.Compared == 0) return null; continue; }
-                result.Compared++;
                 string[] folders;
-                Kind kind = Compare(addons, index, out folders);
+                Kind kind;
+                if (r.Spoken != null)
+                {
+                    result.Compared++;
+                    try { kind = CompareSpoken(addons, r, out folders); }
+                    catch (Exception why) { Core.Log("recognize " + a.Repo + " " + r.Tag + ": " + why.Message); return null; }
+                }
+                else
+                {
+                    List<ZipItem> index;
+                    try { index = Index(r); }
+                    catch (Exception why) { Core.Log("recognize " + a.Repo + " " + r.Tag + ": " + why.Message); index = null; }
+                    if (index == null) { if (result.Compared == 0) return null; continue; }
+                    result.Compared++;
+                    kind = Compare(addons, index, out folders);
+                }
                 // Its folders are not in AddOns (by the newest zip's names): nothing to tell.
                 if (kind == Kind.Absent) { if (result.Compared == 1) return null; continue; }
                 if (result.Folders == null) result.Folders = folders;
@@ -2984,6 +3417,39 @@ namespace ForeverManager
                 result.Kind = Kind.Differs;
             }
             return result.Kind == Kind.Absent ? null : result;
+        }
+
+        // A file's sha256 by its path, size and time: hashed once a run.
+        static readonly Dictionary<string, string> hashed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public static string HashOf(string path, long size)
+        {
+            string key = path + "|" + size + "|" + File.GetLastWriteTimeUtc(path).Ticks;
+            string sha;
+            lock (hashed) if (hashed.TryGetValue(key, out sha)) return sha;
+            sha = Core.Sha256Of(path);
+            lock (hashed) hashed[key] = sha;
+            return sha;
+        }
+
+        // AddOns against a release of Spoken's server (one folder a pack):
+        // Same when every file of it is there with its size and sha256 (sizes first).
+        public static Kind CompareSpoken(string addons, Release r, out string[] folders)
+        {
+            folders = r.Spoken.Select(p => p.Id).ToArray();
+            int there = folders.Count(f => Directory.Exists(Path.Combine(addons, f)));
+            if (there == 0) return Kind.Absent;
+            if (there < folders.Length) return Kind.Differs;
+            foreach (SpokenServer.Pack p in r.Spoken)
+                foreach (SpokenServer.Item f in p.Files)
+                {
+                    FileInfo file = new FileInfo(Path.Combine(addons, p.Id, f.Path.Replace('/', '\\')));
+                    if (!file.Exists || file.Length != f.Size) return Kind.Differs;
+                }
+            foreach (SpokenServer.Pack p in r.Spoken)
+                foreach (SpokenServer.Item f in p.Files)
+                    if (HashOf(Path.Combine(addons, p.Id, f.Path.Replace('/', '\\')), f.Size) != f.Sha256) return Kind.Differs;
+            return Kind.Same;
         }
 
         // A zip's files from its central directory (held for this run).
@@ -3390,11 +3856,7 @@ namespace ForeverManager
         // without a yes; any other is as foreign says.
         public static Placed Put(string addons, string zip, string[] before, string label, Foreign foreign)
         {
-            Directory.CreateDirectory(addons);
-            string stage = Stage(addons), fresh = Path.Combine(stage, "new"), old = Path.Combine(stage, Plain(label + " (replaced)"));
-            Placed placed = new Placed();
-            List<string> movedOut = new List<string>(), movedIn = new List<string>();
-            try
+            return Swap(addons, before, label, foreign, delegate(string fresh, Placed placed)
             {
                 List<KeyValuePair<string, string>> folders;
                 using (ZipArchive archive = ZipFile.OpenRead(zip))
@@ -3425,7 +3887,126 @@ namespace ForeverManager
                         }
                     }
                 }
-                List<string> now = folders.ConvertAll(f => f.Value);
+                return folders.ConvertAll(f => f.Value);
+            });
+        }
+
+        // A release of Spoken's server into AddOns, one folder a pack: each
+        // file already in AddOns with its size and sha256 is taken from there
+        // (a hard link, else a copy), the rest downloaded from the server and
+        // checked against its sha256; then the swap of a zip's. The files
+        // downloaded wait in temp until all are in, so a stop loses none.
+        public static Placed PutSpoken(string addons, Release r, string[] before, string label, Foreign foreign, string temp, Action<string, float> say)
+        {
+            foreach (SpokenServer.Pack p in r.Spoken)
+                if (!SafeFolder(p.Id)) throw new Exception("Spoken's server names a folder that is not taken: " + p.Id);
+            // Not ours and in the way: asked before anything is downloaded.
+            if (foreign == Foreign.Refuse)
+            {
+                string[] theirs = r.Spoken.Select(p => p.Id).Where(id => Directory.Exists(Path.Combine(addons, id))
+                    && (before == null || !before.Any(b => string.Equals(b, id, StringComparison.OrdinalIgnoreCase)))).ToArray();
+                if (theirs.Length > 0) throw new InTheWay(theirs);
+            }
+            string blobs = Path.Combine(temp, "spoken-" + r.Spoken[0].Id);
+            Placed done = Swap(addons, before, label, foreign, delegate(string fresh, Placed placed)
+            {
+                Directory.CreateDirectory(blobs);
+                List<KeyValuePair<string, SpokenServer.Item>> wanted = new List<KeyValuePair<string, SpokenServer.Item>>();
+                Dictionary<string, SpokenServer.Item> toGet = new Dictionary<string, SpokenServer.Item>();
+                Dictionary<string, int> uses = new Dictionary<string, int>();
+                long all = Math.Max(1, r.Size), looked = 0;
+                DateTime said = DateTime.MinValue;
+                foreach (SpokenServer.Pack p in r.Spoken)
+                    foreach (SpokenServer.Item f in p.Files)
+                    {
+                        string rel = f.Path.Replace('/', '\\');
+                        string target = Path.GetFullPath(Path.Combine(fresh, p.Id, rel)), here = Path.Combine(addons, p.Id, rel);
+                        if (!target.StartsWith(Path.GetFullPath(Path.Combine(fresh, p.Id)) + "\\", StringComparison.OrdinalIgnoreCase))
+                            throw new Exception("Spoken's server names a file outside its folder: " + f.Path);
+                        Directory.CreateDirectory(Path.GetDirectoryName(target));
+                        FileInfo there = new FileInfo(here);
+                        if (there.Exists && there.Length == f.Size && Recognize.HashOf(here, f.Size) == f.Sha256) Link(here, target);
+                        else
+                        {
+                            wanted.Add(new KeyValuePair<string, SpokenServer.Item>(target, f));
+                            if (!toGet.ContainsKey(f.Sha256)) toGet[f.Sha256] = f;
+                            int n;
+                            uses[f.Sha256] = uses.TryGetValue(f.Sha256, out n) ? n + 1 : 1;
+                        }
+                        looked += f.Size;
+                        if ((DateTime.Now - said).TotalMilliseconds > 250) { said = DateTime.Now; say("Checking files " + (int)(100.0 * looked / all) + "%", (float)looked / all); }
+                    }
+                List<SpokenServer.Item> queue = toGet.Values.ToList();
+                long need = queue.Sum(f => f.Size), got = 0;
+                long held = queue.Sum(f => { FileInfo b = new FileInfo(Path.Combine(blobs, f.Sha256)); return b.Exists ? b.Length : 0; });
+                RoomToDownload(temp, addons, need, held);
+                Exception failed = null;
+                int next = -1;
+                object sayGate = new object();
+                ThreadStart work = delegate
+                {
+                    while (failed == null)
+                    {
+                        int i = Interlocked.Increment(ref next);
+                        if (i >= queue.Count) return;
+                        SpokenServer.Item f = queue[i];
+                        string blob = Path.Combine(blobs, f.Sha256);
+                        try
+                        {
+                            if (!(File.Exists(blob) && new FileInfo(blob).Length == f.Size && Core.Sha256Of(blob) == f.Sha256)) SpokenServer.Fetch(f, blob);
+                        }
+                        catch (Exception why) { lock (sayGate) if (failed == null) failed = why; return; }
+                        long now = Interlocked.Add(ref got, f.Size);
+                        lock (sayGate)
+                            if ((DateTime.Now - said).TotalMilliseconds > 250)
+                            {
+                                said = DateTime.Now;
+                                float part = need > 0 ? (float)now / need : 1;
+                                say("Downloading " + (int)(part * 100) + "%" + (need >= 100L * 1048576 ? " of " + Core.Bytes(need) : ""), part);
+                            }
+                    }
+                };
+                List<Thread> workers = new List<Thread>();
+                for (int w = 0; w < Math.Min(SpokenServer.Parallel, Math.Max(1, queue.Count)); w++)
+                {
+                    Thread t = new Thread(work) { IsBackground = true };
+                    t.Start();
+                    workers.Add(t);
+                }
+                foreach (Thread t in workers) t.Join();
+                if (failed != null) throw failed;
+                say("Installing...", 1);
+                // A file used once is moved in, one used more is copied.
+                foreach (KeyValuePair<string, SpokenServer.Item> w in wanted)
+                {
+                    string blob = Path.Combine(blobs, w.Value.Sha256);
+                    if (--uses[w.Value.Sha256] == 0) File.Move(blob, w.Key);
+                    else File.Copy(blob, w.Key, true);
+                }
+                return r.Spoken.Select(p => p.Id).ToList();
+            });
+            try { Directory.Delete(blobs, true); } catch { }
+            return done;
+        }
+
+        // The same file at a second path: a hard link (same drive), else a copy.
+        static void Link(string from, string to)
+        {
+            if (!Native.CreateHardLink(to, from, IntPtr.Zero)) File.Copy(from, to, true);
+        }
+
+        // Fill puts the new folders in fresh and says which; then each folder
+        // they replace, and each one the last version had and this one has
+        // not, moved out; the new ones in; the old ones to the Recycle Bin.
+        static Placed Swap(string addons, string[] before, string label, Foreign foreign, Func<string, Placed, List<string>> fill)
+        {
+            Directory.CreateDirectory(addons);
+            string stage = Stage(addons), fresh = Path.Combine(stage, "new"), old = Path.Combine(stage, Plain(label + " (replaced)"));
+            Placed placed = new Placed();
+            List<string> movedOut = new List<string>(), movedIn = new List<string>();
+            try
+            {
+                List<string> now = fill(fresh, placed);
                 List<string> theirs = now.FindAll(f => Directory.Exists(Path.Combine(addons, f))
                     && (before == null || !before.Any(b => string.Equals(b, f, StringComparison.OrdinalIgnoreCase))));
                 if (theirs.Count > 0 && foreign == Foreign.Refuse) throw new InTheWay(theirs.ToArray());
@@ -3677,18 +4258,18 @@ namespace ForeverManager
         const int ColSource = 1, ColInstalled = 2, ColLatest = 3, ColState = 4, ColUpdated = 5, ColAuto = 6, ColCross = 7;
         // The columns whose title sorts the list when clicked, and the name each goes by in settings.ini ("sort").
         static readonly string[] SortKeys = { "name", "source", null, null, "state", "updated", "auto", null };
-        static readonly Color CGitHub = Color.FromArgb(200, 204, 212), CCurse = Color.FromArgb(240, 140, 70);
+        static readonly Color CGitHub = Color.FromArgb(200, 204, 212), CCurse = Color.FromArgb(240, 140, 70), CSpoken = Color.FromArgb(180, 140, 255);
 
         // Where an addon comes from, as its Source column says it and in that column's order:
         // the Forever pack's own server, GitHub, CurseForge.
         public static int SourceRank(TrackedAddon a)
         {
-            return a.FromCurse ? 2 : a.Private ? 0 : 1;
+            return a.FromSpoken ? 3 : a.FromCurse ? 2 : a.Private ? 0 : 1;
         }
 
         public static string SourceWord(TrackedAddon a)
         {
-            return a.FromCurse ? "CurseForge" : a.Private ? "Forever" : "GitHub";
+            return a.FromSpoken ? "Spoken" : a.FromCurse ? "CurseForge" : a.Private ? "Forever" : "GitHub";
         }
 
         // Under the line at the end of the list, whatever its order: not
@@ -4623,7 +5204,7 @@ namespace ForeverManager
                 case ColSource:
                     {
                         string from = SourceWord(a);
-                        DrawTag(e.Graphics, from, TagBox(e.Graphics, from, text.X, cell), a.FromCurse ? CCurse : a.Private ? CGold : CGitHub);
+                        DrawTag(e.Graphics, from, TagBox(e.Graphics, from, text.X, cell), a.FromSpoken ? CSpoken : a.FromCurse ? CCurse : a.Private ? CGold : CGitHub);
                         break;
                     }
                 case ColInstalled:
@@ -4714,7 +5295,7 @@ namespace ForeverManager
         static string VersionText(TrackedAddon a, string tag)
         {
             // Also on CurseForge: a series' tag has its "/", a CurseForge file's name not.
-            if (!a.IsCurse && (a.AlsoCurse <= 0 || tag.IndexOf('/') >= 0)) return Short(tag);
+            if (!a.IsCurse && (!a.Sources || tag.IndexOf('/') >= 0)) return Short(tag);
             if (!a.IsCurse) return "v" + GitHub.VersionIn(tag);   // "SpokenReadablesAudio-2.4.2.zip": "v2.4.2", as its GitHub tags show
             MatchCollection all = Regex.Matches(tag, @"[vV]?\d+(?:\.\d+)+[0-9A-Za-z.\-]*");
             return all.Count > 0 ? all[all.Count - 1].Value.TrimEnd('.', '-') : tag;
@@ -4936,7 +5517,7 @@ namespace ForeverManager
             if (a.Problem != null) lines.Add("Last check failed: " + a.Problem + ".");
             Release r = a.Latest;
             if (r != null)
-                lines.Add("Latest " + r.Tag + (r.Test ? (a.IsCurse ? " (a beta or alpha file)" : " (test version)") : "") + (r.Published != null ? ", out " + Day(r.Published) : "") + "  ·  " + r.ZipName
+                lines.Add("Latest " + r.Tag + (r.Test ? (a.IsCurse ? " (a beta or alpha file)" : " (test version)") : "") + (r.Published != null ? ", out " + Day(r.Published) : "") + "  ·  " + (r.Spoken != null ? r.Spoken.Sum(x => x.Files.Count) + " files" : r.ZipName)
                     + (r.Size > 0 ? " (" + Bytes(r.Size) + ")" : "") + "  ·  " + r.PickedBy);
             if (r != null && r.Skipped != null)
                 lines.Add("Left out: " + r.SkippedWhy + ", most likely a slip of its author's. " + VersionText(a, r.Tag) + " is the newest that can be installed; each check looks again.");
@@ -5188,6 +5769,7 @@ namespace ForeverManager
             {
                 a.Tag = seen.Release.Tag;
                 a.TagCurse = !a.IsCurse && seen.Release.FileId > 0;
+                a.TagSpoken = !a.IsCurse && seen.Release.Spoken != null;
                 a.Asset = seen.Release.ZipName;
                 a.Folders = seen.Folders;
                 a.InstalledAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
@@ -5274,6 +5856,7 @@ namespace ForeverManager
         static string Where(TrackedAddon a)
         {
             if (a.IsCurse) return "CurseForge (" + CurseForge.Site + (a.Slug ?? a.CurseId.ToString(CultureInfo.InvariantCulture)) + "), checked against CurseForge's sha1, and only as addon folders";
+            if (a.FromSpoken) return "Spoken's own server (" + SpokenServer.Base + "), where Spoken Manager takes it from, newer there than on its GitHub releases (github.com/" + a.Repo + "); its list signed by Spoken's author, each file checked against its sha256";
             if (a.FromCurse) return "CurseForge (" + (a.Latest != null && a.Latest.PageUrl != null ? a.Latest.PageUrl : "project " + a.AlsoCurse.ToString(CultureInfo.InvariantCulture))
                 + "), newer there than on its GitHub releases (github.com/" + a.Repo + "), checked against CurseForge's sha1, and only as addon folders";
             if (a.Private) return Friends.Live ? "the Forever pack's own releases, from the friends' server, checked against the pack's sha256" : "the Forever pack's own releases, checked against GitHub's sha256";
@@ -5322,7 +5905,7 @@ namespace ForeverManager
             {
                 long size = a.Latest != null ? a.Latest.Size : -1;
                 if (size > 0) total += size; else allSized = false;
-                lines.Add("  " + a.Name + "  (" + (a.FromCurse ? "CurseForge" : a.Private ? "Forever pack" : "github.com/" + a.Repo) + (size > 0 ? ", " + Bytes(size) : "") + ")");
+                lines.Add("  " + a.Name + "  (" + (a.FromSpoken ? "Spoken's server" : a.FromCurse ? "CurseForge" : a.Private ? "Forever pack" : "github.com/" + a.Repo) + (size > 0 ? ", " + Bytes(size) : "") + ")");
             }
             string text = "Install these " + asked.Count + " addons?\n\n" + string.Join("\n", lines.ToArray()) + "\n\n" +
                 "Addons run inside WoW Forever with your character and account. Each comes straight from its source (the Forever pack's releases, " +
@@ -5354,6 +5937,17 @@ namespace ForeverManager
                 string temp = Path.Combine(Path.GetTempPath(), "ForeverManager");
                 Directory.CreateDirectory(temp);
                 Installer.CleanTemp(temp);
+                if (r.Spoken != null)
+                {
+                    // The Spoken it needs: an older one in AddOns is updated first.
+                    string needs = SpokenServer.Needs(r.Requires);
+                    Toc spoken = Installer.ReadToc(Path.Combine(addonsFolder, "Spoken"));
+                    if (needs != null && spoken != null && spoken.Version != null && Core.CompareVersions(spoken.Version, needs) < 0)
+                        throw new Exception("it needs Spoken " + needs + " or newer, and AddOns has Spoken " + spoken.Version + ": update Spoken first");
+                    Say(a, "Checking files...", 0);
+                    Placed put = Installer.PutSpoken(addonsFolder, r, before, label, foreign, temp, delegate(string text, float part) { Say(a, text, part); });
+                    return new object[] { r, put };
+                }
                 // A download is taken up where it stopped, even at the next try (a voice pack is 1.5 GB).
                 const bool resume = true;
                 string zip = Installer.PartPath(temp, r);
@@ -5404,6 +5998,7 @@ namespace ForeverManager
                 a.Known = r.Tag;
                 a.Tag = r.Tag;
                 a.TagCurse = !a.IsCurse && r.FileId > 0;
+                a.TagSpoken = !a.IsCurse && r.Spoken != null;
                 a.Asset = r.ZipName;
                 a.Folders = placed.Folders;
                 a.Want = true;
@@ -5417,7 +6012,7 @@ namespace ForeverManager
                     + (placed.Kept != null ? " " + placed.Kept.Length + " folder(s) already in AddOns and not put there by " + Core.Name + " were left as they are (" + string.Join(", ", placed.Kept) + ")." : "")
                     + (placed.Skipped > 0 ? " " + placed.Skipped + " file(s) that are not addon files were left out." : "")
                     + (placed.Left != null ? " The old copy could not go to the Recycle Bin; it is in " + placed.Left + "." : "")
-                    + (r.Sha256 == null && r.Sha1 == null ? " (No hash from its source this time: only the download itself was checked.)" : "");
+                    + (r.Spoken == null && r.Sha256 == null && r.Sha1 == null ? " (No hash from its source this time: only the download itself was checked.)" : "");
                 Status(said, CGreen);
                 Core.Log(said);
                 if (quiet && !Visible) tray.ShowBalloonTip(5000, Core.Name, a.Name + " " + VersionText(a, r.Tag) + (updated ? " is in." : " installed."), ToolTipIcon.Info);
