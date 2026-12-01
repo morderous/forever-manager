@@ -83,6 +83,7 @@ namespace ForeverManager
                     SelfUpdates();
                     SpokenSigning();
                     SpokenPacks();
+                    Holding();
                     Series();
                     NoZip();
                     WebPages();
@@ -171,7 +172,7 @@ namespace ForeverManager
             Is(GitHub.Digest("sha256:AEBFA8A60EE1185760D5C4E779C1DCEB999E1897295D0CDBA90DC740242FFDF2") == "aebfa8a60ee1185760d5c4e779c1dceb999e1897295d0cdba90dc740242ffdf2", "digest");
             Is(GitHub.Digest("md5:12") == null, "other digest");
             Is(Core.CompareVersions("0.3.1", "0.2.5") > 0 && Core.CompareVersions("0.3.0", "0.3.0") == 0 && Core.CompareVersions("v0.10", "0.9.9") > 0 && Core.CompareVersions("0.2", "0.2.1") < 0, "versions");
-            Is(Core.Name == "Forever Manager" && Core.RunName == "ForeverManager" && Core.Version == "1.2.1", "its own name, Run key and version (" + Core.RunName + " " + Core.Version + ")");
+            Is(Core.Name == "Forever Manager" && Core.RunName == "ForeverManager" && Core.Version == "1.2.2", "its own name, Run key and version (" + Core.RunName + " " + Core.Version + ")");
             Is(Core.Home() == Path.Combine(root, "home") && Core.TestMode, "a test's folder, in test mode");
             Is(Pack.Owns("Morderous/Forever-Addons") && !Pack.Owns("morderous/foreverui") && !Pack.Owns(null), "the token is for the pack's repository alone");
             Environment.SetEnvironmentVariable("FUM_GAME_VERSION", "1.60.1.65432");
@@ -870,7 +871,7 @@ namespace ForeverManager
             };
             return "{\"format\":1,\"updated\":\"2026-11-13T00:00:00Z\",\"releases\":["
                 + rel("foreverui/v0.1.6", "ForeverUI-0.1.6.zip", "foreverui/ForeverUI-0.1.6.zip", 5000, "2026-11-13T02:00:00Z") + ","
-                + rel("manager/v1.2.2", "ForeverManager-1.2.2.exe", "manager/ForeverManager-1.2.2.exe", 300000, "2026-11-13T01:00:00Z") + ","
+                + rel("manager/v1.2.3", "ForeverManager-1.2.3.exe", "manager/ForeverManager-1.2.3.exe", 300000, "2026-11-13T01:00:00Z") + ","
                 + rel("foreverui/v0.1.5", "ForeverUI-0.1.5.zip", "foreverui/ForeverUI-0.1.5.zip", 4000, "2026-11-12T01:00:00Z") + ","
                 + rel("forevermap/v0.7.5-fm.3", "ForeverMap-0.7.5-fm.3.zip", "forevermap/../ForeverMap-0.7.5-fm.3.zip", 4000, "2026-11-12T00:00:00Z") + ","
                 + rel("foreverguides/v0.1.17", "ForeverGuides-0.1.17.zip", "foreverguides/ForeverGuides-0.1.17.zip", 4000, "2026-11-11T00:00:00Z") + ","
@@ -917,7 +918,7 @@ namespace ForeverManager
                 List<Release> older = GitHub.Older(tracked, "foreverui/v0.1.6", 5).ToList();
                 Is(older.Count == 1 && older[0].Tag == "foreverui/v0.1.5" && Friends.Owns(older[0].ZipUrl), "an older version from the same manifest");
                 SelfUpdate.Offer self = SelfUpdate.Check();
-                Is(self != null && self.Version == "1.2.2" && self.Url == at + "manager/ForeverManager-1.2.2.exe" && self.Sha256 == new string('c', 64), "the Manager's own new version from the manifest");
+                Is(self != null && self.Version == "1.2.3" && self.Url == at + "manager/ForeverManager-1.2.3.exe" && self.Sha256 == new string('c', 64), "the Manager's own new version from the manifest");
                 Is(Throws(delegate { Net.Download(Friends.Home + "manifest.json", Path.Combine(root, "no.zip"), null, null, 0, false, FakeToken); }, "only through"),
                     "a private download only from the server's files (f/)");
                 Is(!Friends.Owns("https://friends.survivorui.com.evil.example/f/a.zip") && !Friends.Owns("http://friends.survivorui.com/f/a.zip"), "only the server's own https address counts");
@@ -1702,6 +1703,154 @@ namespace ForeverManager
                 SpokenServer.Forget();
                 Environment.SetEnvironmentVariable("FUM_NO_SPOKEN", null);
             }
+        }
+
+        // A version held on purpose (settings.ini, never the pack): left out of
+        // Update all, Install selected and Auto update; its own Update asks
+        // twice. Spoken's voice packs as on Lucas's computer after Quests Audio
+        // 3.0.0: Quests 2.7.3 put back by hand, the Manager's list told so.
+        static void Holding()
+        {
+            const string Voices = "Quests Audio 3.0.0 (Nov 30) re-voiced almost every line with new generated voices; the old ones were cloned from the game.";
+            string[] questIds = { "SpokenQuestsAudioShared", "SpokenQuestsAudioAlliance", "SpokenQuestsAudioHorde", "SpokenQuestsAudioGossip" };
+            Func<string, Release> spoken = tag => new Release { Tag = tag, Spoken = new SpokenServer.Pack[0], PickedBy = "Spoken's server" };
+            Action forget = delegate { typeof(Core).GetField("settings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).SetValue(null, null); };
+            TrackedAddon quests = new TrackedAddon { Repo = "rusty-key/spoken-wow", Series = "^quests-audio/v\\d", Title = "Spoken Quests Audio", Source = "pack", SpokenIds = questIds,
+                Tag = "spoken:2.7.3", TagSpoken = true, Folders = questIds, Known = "spoken:3.0.0", Latest = spoken("spoken:3.0.0"), Trusted = true };
+            TrackedAddon places = new TrackedAddon { Repo = "rusty-key/spoken-wow", Series = "^places-audio/v\\d", Title = "Spoken Places Audio", Source = "pack", SpokenIds = new[] { "SpokenPlacesAudio" },
+                AlsoCurse = 1636532, Tag = "spoken:2.1.3", TagSpoken = true, Folders = new[] { "SpokenPlacesAudio" }, Known = "spoken:2.1.4", Latest = spoken("spoken:2.1.4") };
+            TrackedAddon readables = new TrackedAddon { Repo = "rusty-key/spoken-wow", Series = "^readables-audio/v\\d", Title = "Spoken Readables Audio", Source = "pack", SpokenIds = new[] { "SpokenReadablesAudio" },
+                AlsoCurse = 1701520, Tag = "SpokenReadablesAudio-2.4.2.zip", TagCurse = true, Folders = new[] { "SpokenReadablesAudio" }, Known = "SpokenReadablesAudio-2.4.2.zip", Latest = spoken("spoken:2.4.2") };
+            TrackedAddon bosses = new TrackedAddon { Repo = "rusty-key/spoken-wow", Series = "^bosses-audio/v\\d", Title = "Spoken Bosses Audio", Source = "pack", SpokenIds = new[] { "SpokenBossesAudio" },
+                Known = "spoken:1.0.2", Latest = spoken("spoken:1.0.2"), Want = true };
+            TrackedAddon addon = new TrackedAddon { Repo = "rusty-key/spoken-wow", Series = "^spoken/v\\d", Title = "Spoken", Source = "pack", Tag = "spoken/v3.13.2", Folders = new[] { "Spoken" }, Known = "spoken/v3.14.0",
+                Latest = new Release { Tag = "spoken/v3.14.0", ZipName = "Spoken-3.14.0.zip" } };
+            TrackedAddon ui = new TrackedAddon { Repo = Own, Series = "^foreverui/v\\d", Title = "ForeverUI", Private = true, Tag = "foreverui/v0.2.0", Folders = new[] { "ForeverUI" }, Known = "foreverui/v0.2.1",
+                Latest = new Release { Tag = "foreverui/v0.2.1", ZipName = "ForeverUI-0.2.1.zip" } };
+            List<TrackedAddon> all = new List<TrackedAddon> { quests, places, readables, bosses, addon, ui };
+            foreach (TrackedAddon a in all) a.Auto = true;
+            try
+            {
+                // settings.ini, there and back.
+                Is(quests.Held == null && all.All(a => a.Held == null), "nothing held at first");
+                Holds.Set(quests, "spoken:2.7.3", Voices + "\r\nsecond line");
+                Holds.Set(readables, readables.Tag, null);
+                Holds.Set(bosses, "spoken:1.0.1", "Spoken's author is re-voicing the packs with new generated voices; this keeps the voices you have.");
+                string[] ini = File.ReadAllLines(Path.Combine(Core.Home(), "settings.ini"));
+                Is(ini.Contains("hold:rusty-key/spoken-wow %5Equests-audio%2Fv%5Cd=spoken:2.7.3") && ini.Contains("holdWhy:rusty-key/spoken-wow %5Equests-audio%2Fv%5Cd=" + Voices + " second line"),
+                    "a hold in settings.ini: its tag and its reason, one line each (a line break in the reason made a space)");
+                Is(!ini.Any(l => l.StartsWith("holdWhy:rusty-key/spoken-wow %5Ereadables-audio")), "a hold with no reason: no reason line");
+                forget();
+                Holds.Hold h = quests.Held;
+                Is(h != null && h.Tag == "spoken:2.7.3" && h.Why == Voices + " second line", "read back from settings.ini");
+                Is(readables.Held != null && readables.Held.Tag == "SpokenReadablesAudio-2.4.2.zip" && readables.Held.Why == null, "read back: a hold with no reason");
+                Is(addon.Held == null && places.Held == null, "per item: Spoken itself and Places, same repository, not held");
+                Is(Throws(delegate { Holds.Set(ui, " \r\n", "x"); }, "no version"), "no version to hold: refused");
+                Holds.Set(quests, "spoken:2.7.3", Voices);
+                Is(quests.Held.Why == Voices, "set again: the reason replaced");
+
+                // What goes in, and what the row says.
+                Is(MainForm.Plain(quests, "spoken:2.7.3") == "2.7.3" && MainForm.Plain(readables, readables.Tag) == "2.4.2" && MainForm.Plain(ui, "foreverui/v0.2.0") == "0.2.0",
+                    "a held version said plain (" + MainForm.Plain(readables, readables.Tag) + ")");
+                Is(Names(MainForm.Updatable(all, false)) == "Spoken Places Audio, Spoken, ForeverUI", "Update all: the updates that wait, the held one left out (" + Names(MainForm.Updatable(all, false)) + ")");
+                Is(Names(MainForm.Updatable(all, true)) == "Spoken Quests Audio", "the held one with an update, said apart");
+                Is(MainForm.SkippedWords(MainForm.Updatable(all, true)) == "Skipped Spoken Quests Audio (held at 2.7.3).", "Update all's status: " + MainForm.SkippedWords(MainForm.Updatable(all, true)));
+                Is(MainForm.SkippedWords(new TrackedAddon[0]) == "" && MainForm.SkippedWords(new[] { places }) == "", "nothing held skipped: nothing said");
+                Is(Names(MainForm.AutoDue(all)) == "Spoken Places Audio, Spoken, ForeverUI", "Auto update on: never a held one (" + Names(MainForm.AutoDue(all)) + ")");
+                Is(Names(MainForm.ToInstall(all, false)) == "" && Names(MainForm.ToInstall(all, true)) == "Spoken Bosses Audio",
+                    "Install selected: a held one not installed, ticked, left out (" + Names(MainForm.ToInstall(all, true)) + ")");
+                Is(MainForm.SkippedWords(MainForm.ToInstall(all, true)) == "Skipped Spoken Bosses Audio (held at 1.0.1).", "Install selected's status");
+                Is(MainForm.StateRank(quests) == 6 && MainForm.StateRank(places) == 2, "by State: a held one is not an update that waits");
+                Is(MainForm.LatestTip(quests) != null && MainForm.LatestTip(quests).EndsWith(". Held at 2.7.3: right-click the row to release the hold"), "Latest's tip says it is held (" + MainForm.LatestTip(quests) + ")");
+                Is(MainForm.LatestTip(places) != null && !MainForm.LatestTip(places).Contains("Held"), "not held: the tip as before");
+
+                // Its own Update: why, then are you sure; it goes only after both.
+                Is(MainForm.HeldQuestions(places, "Update").Count == 0, "not held: no question");
+                List<MainForm.Question> qs = MainForm.HeldQuestions(quests, "Update");
+                Is(qs.Count == 2 && qs[0].Keep == "Keep 2.7.3" && qs[0].Go == "Update anyway" && qs[0].Head == "Update Spoken Quests Audio"
+                    && qs[0].Text == "Spoken Quests Audio is held at 2.7.3.\n\n" + Voices + "\n\nUpdate to 3.0.0 anyway?",
+                    "first question: why it is held, Keep 2.7.3 or Update anyway (" + (qs.Count > 0 ? qs[0].Text.Replace("\n", "|") : "none") + ")");
+                Is(qs.Count == 2 && qs[1].Text == "Are you sure? The old voices will be replaced." && qs[1].Keep == "Cancel" && qs[1].Go == "Update", "second question: are you sure, Cancel or Update");
+                Func<bool[], int[]> run = answers =>
+                {
+                    int asked = 0, went = 0, kept = 0;
+                    MainForm.AskInTurn(MainForm.HeldQuestions(quests, "Update"), delegate(MainForm.Question q, Action<bool> then) { then(answers[asked++]); }, delegate { went++; }, delegate { kept++; });
+                    return new[] { asked, went, kept };
+                };
+                Is(run(new[] { false }).SequenceEqual(new[] { 1, 0, 1 }), "Keep 2.7.3: one question, nothing goes in");
+                Is(run(new[] { true, false }).SequenceEqual(new[] { 2, 0, 1 }), "Update anyway, then Cancel: nothing goes in");
+                Is(run(new[] { true, true }).SequenceEqual(new[] { 2, 1, 0 }), "Update anyway, then Update: it goes in");
+                int straight = 0;
+                MainForm.AskInTurn(MainForm.HeldQuestions(places, "Update"), delegate(MainForm.Question q, Action<bool> then) { throw new Exception("asked"); }, delegate { straight++; }, null);
+                Is(straight == 1, "not held: it goes in with no question");
+                List<MainForm.Question> again = MainForm.HeldQuestions(readables, "Reinstall");
+                Is(again.Count == 0, "Reinstall of the version held (2.4.2, from another source): no question");
+                readables.Latest = spoken("spoken:2.5.0");
+                again = MainForm.HeldQuestions(readables, "Reinstall");
+                Is(again.Count == 2 && again[0].Go == "Reinstall anyway" && again[0].Text.EndsWith("Reinstall puts in 2.5.0, not 2.4.2.") && again[1].Go == "Reinstall",
+                    "Reinstall of a newer version: asked twice too (" + (again.Count > 0 ? again[0].Text.Replace("\n", "|") : "none") + ")");
+                Holds.Set(ui, ui.Tag, null);
+                qs = MainForm.HeldQuestions(ui, "Update");
+                Is(qs.Count == 2 && qs[0].Text == "ForeverUI is held at 0.2.0.\n\nUpdate to 0.2.1 anyway?" && qs[1].Text == "Are you sure? ForeverUI 0.2.0 will be replaced by 0.2.1.",
+                    "held from the window, not a voice pack: no reason, its own words (" + (qs.Count > 1 ? qs[1].Text : "none") + ")");
+                MainForm.Question release = MainForm.ReleaseQuestion(quests);
+                Is(release.Keep == "Keep the hold" && release.Go == "Release" && release.Text.Contains(Voices) && release.Text.EndsWith("It stays at 2.7.3 for now; after this, Update all (and Auto update, when on) puts in 3.0.0."),
+                    "Release hold asks first (" + release.Text.Replace("\n", "|") + ")");
+                Holds.Release(ui);
+                Holds.Release(quests);
+                forget();
+                Is(quests.Held == null && ui.Held == null && readables.Held != null, "released, and read back so");
+                Is(!File.ReadAllText(Path.Combine(Core.Home(), "settings.ini")).Contains("quests-audio%2Fv%5Cd="), "released: its lines gone from settings.ini");
+                Is(Names(MainForm.Updatable(all, false)).StartsWith("Spoken Quests Audio"), "released: Update all takes it again");
+
+                // Lucas's list: Quests Audio 3.0.0 by the Manager, 2.7.3 put back by
+                // hand. Left untold, its tag says 3.0.0; with no tag, its files
+                // match no release it knows (2.7.3 came from CurseForge): a Dev copy.
+                string addons = Path.Combine(root, "held-game", "Interface", "AddOns");
+                foreach (string id in questIds)
+                {
+                    Directory.CreateDirectory(Path.Combine(addons, id));
+                    File.WriteAllText(Path.Combine(addons, id, id + ".toc"), "## Interface: 11508\r\n## Title: Spoken Audio: Quests\r\n## Version: 2.7.3\r\n");
+                }
+                SpokenServer.Pack[] three = questIds.Select(id => new SpokenServer.Pack { Id = id, Rev = "20261130T112900Z", Files = new List<SpokenServer.Item> {
+                    new SpokenServer.Item { Path = id + ".toc", Size = 74, Sha256 = new string('0', 64) } } }).ToArray();
+                string[] seen;
+                Is(Recognize.CompareSpoken(addons, new Release { Tag = "spoken:3.0.0", Spoken = three }, out seen) == Recognize.Kind.Differs && seen.Length == 4,
+                    "2.7.3 by hand against the server's 3.0.0: told apart (with no tag in the list, a Dev copy)");
+                Pack.Use("{\"format\":1,\"addons\":[{\"repo\":\"rusty-key/spoken-wow\",\"title\":\"Spoken\",\"series\":\"^spoken/v\\\\d\",\"zip\":\"Spoken-*.zip\",\"ticked\":false},"
+                    + "{\"repo\":\"rusty-key/spoken-wow\",\"title\":\"Spoken Quests Audio\",\"ticked\":false,\"series\":\"^quests-audio/v\\\\d\",\"zip\":\"SpokenQuestsAudioAll-*.zip\",\"spokenPacks\":[\"" + string.Join("\",\"", questIds) + "\"]}]}", false);
+                FreshList();
+                // What aplicar_no_lucas.py writes: its tag 2.7.3 from Spoken's server (the same version as the four CurseForge zips), the hold beside.
+                Core.WriteAll(Path.Combine(Core.Home(), "addons.json"), "{\"format\":1,\"addons\":[{\"repo\":\"rusty-key/spoken-wow\",\"series\":\"^quests-audio/v\\\\d\",\"zip\":\"SpokenQuestsAudioAll-*.zip\","
+                    + "\"tagSpoken\":true,\"source\":\"pack\",\"tag\":\"spoken:2.7.3\",\"folders\":[\"" + string.Join("\",\"", questIds) + "\"],\"installedAt\":\"2026-11-30 21:00\",\"known\":\"spoken:3.0.0\","
+                    + "\"title\":\"Spoken Quests Audio\",\"auto\":false,\"trusted\":true}]}");
+                List<TrackedAddon> list = ForeverManager.Store.Load();
+                TrackedAddon row = list.Find(a => a.Title == "Spoken Quests Audio");
+                Holds.Set(row, row.Tag, Voices);
+                row.Latest = spoken("spoken:3.0.0");
+                Is(row.Tag == "spoken:2.7.3" && row.TagSpoken && row.SpokenIds != null && row.Folders.Length == 4 && VersionOf(row, row.Tag) == "v2.7.3",
+                    "the list told: installed 2.7.3 (" + VersionOf(row, row.Tag) + ")");
+                Is(!row.Dev && !MainForm.Below(row) && row.UpdateWaits && row.Held != null && MainForm.Updatable(list, false).Count == 0 && MainForm.AutoDue(list).Count == 0,
+                    "installed 2.7.3 and held: no Dev, no update offered by Update all or Auto update");
+                Holds.Release(row);
+            }
+            finally
+            {
+                foreach (TrackedAddon a in all) Holds.Release(a);
+                Pack.Addons = null; Pack.Text = null;
+                FreshList();
+            }
+        }
+
+        static string Names(IEnumerable<TrackedAddon> list)
+        {
+            return string.Join(", ", list.Select(a => a.Name).ToArray());
+        }
+
+        // The window's Installed and Latest words for a version, without a window.
+        static string VersionOf(TrackedAddon a, string tag)
+        {
+            return (string)typeof(MainForm).GetMethod("VersionText", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Invoke(null, new object[] { a, tag });
         }
 
         // MainForm's word on a row, without a window.

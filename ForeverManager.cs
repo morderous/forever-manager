@@ -35,8 +35,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Forever Manager")]
 [assembly: AssemblyDescription("Keeps WoW Forever addons up to date from the Forever pack")]
 [assembly: AssemblyCompany("morderous")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.2.2.0")]
+[assembly: AssemblyFileVersion("1.2.2.0")]
 
 namespace ForeverManager
 {
@@ -144,7 +144,7 @@ namespace ForeverManager
     // folder elsewhere and keeps the app off the Windows Run key.
     static class Core
     {
-        public const string Version = "1.2.1";
+        public const string Version = "1.2.2";
         public const string Author = "morderous";
         public const string AuthorUrl = "https://github.com/morderous";
         public const string KofiUrl = "https://ko-fi.com/morderous";
@@ -672,6 +672,9 @@ namespace ForeverManager
         // More than one source asked: the newer version of them taken.
         public bool Sources { get { return AlsoCurse > 0 || SpokenIds != null; } }
 
+        // Held at a version on purpose (settings.ini, see Holds): null when not.
+        public Holds.Hold Held { get { return Holds.Of(this); } }
+
         // One entry per repository and series: Spoken and each of its voice
         // packs come from one repository. "owner/name", or "owner/name <series>"
         // with the series escaped (no space or comma in it).
@@ -1062,6 +1065,50 @@ namespace ForeverManager
             top["addons"] = rows;
             try { Core.WriteAll(FilePath(), Json.Write(top)); }
             catch (Exception why) { Core.Log("addons.json not saved: " + why.Message); }
+        }
+    }
+
+    // A version kept on purpose: an addon held at the version it has is left
+    // out of Update all, Install selected and the updates that run by
+    // themselves, and its own Update (or Reinstall) asks twice first. Only on
+    // this computer, in settings.ini ("hold:<key>" the tag held, as the list
+    // keeps it; "holdWhy:<key>" the reason said with it), never in the pack.
+    // The first ones: Spoken's voice packs, when their author re-voiced them.
+    static class Holds
+    {
+        public class Hold
+        {
+            public string Tag;      // the version held ("spoken:2.7.3")
+            public string Why;      // said with it; null: none given
+        }
+
+        public static string TagKey(TrackedAddon a) { return "hold:" + a.Key; }
+        public static string WhyKey(TrackedAddon a) { return "holdWhy:" + a.Key; }
+
+        // Null when it is not held.
+        public static Hold Of(TrackedAddon a)
+        {
+            if (a == null || a.Repo == null) return null;
+            string tag = Core.Setting(TagKey(a), "");
+            if (tag == "") return null;
+            string why = Core.Setting(WhyKey(a), "");
+            return new Hold { Tag = tag, Why = why == "" ? null : why };
+        }
+
+        // One line each in settings.ini: no control character kept.
+        public static void Set(TrackedAddon a, string tag, string why)
+        {
+            tag = Regex.Replace(tag ?? "", @"[\x00-\x1f]", "").Trim();
+            if (tag == "") throw new ArgumentException("no version to hold");
+            why = Regex.Replace(why ?? "", @"[\x00-\x1f]+", " ").Trim();
+            Core.SetSetting(TagKey(a), tag);
+            Core.SetSetting(WhyKey(a), why == "" ? null : why);
+        }
+
+        public static void Release(TrackedAddon a)
+        {
+            Core.SetSetting(TagKey(a), null);
+            Core.SetSetting(WhyKey(a), null);
         }
     }
 
@@ -4395,6 +4442,7 @@ namespace ForeverManager
         static readonly Color CRed = Color.FromArgb(238, 104, 92);
         static readonly Color CGreen = Color.FromArgb(100, 212, 124);
         static readonly Color CDev = Color.FromArgb(178, 144, 255);
+        static readonly Color CHeld = Color.FromArgb(240, 168, 64);     // amber: the HELD tag of a version held
 
         static readonly int[] Widths = { 254, 92, 96, 112, 152, 84, 90, 34 };   // Latest: its source's mark before the version (1.2.1)
         static readonly string[] Titles = { "Addon", "Source", "Installed", "Latest", "State", "Updated", "Auto update", "" };
@@ -4470,7 +4518,9 @@ namespace ForeverManager
             string from = LatestFrom(a);
             if (from == null || a.Known == null) return null;
             string where = from == "Spoken" ? "Spoken's server" : from == "Forever" ? "the Forever pack" : from;
-            return VersionText(a, a.Known) + " comes from " + where + (a.UpdateWaits ? ": an update for the " + VersionText(a, a.Tag) + " installed" : "");
+            Holds.Hold held = a.Held;
+            return VersionText(a, a.Known) + " comes from " + where + (a.UpdateWaits ? ": an update for the " + VersionText(a, a.Tag) + " installed" : "")
+                + (held != null ? ". Held at " + Plain(a, held.Tag) + ": right-click the row to release the hold" : "");
         }
 
         static Color SourceColour(string from)
@@ -4482,7 +4532,12 @@ namespace ForeverManager
         // Source tags' look, its source's first letter in its colour.
         void DrawSourceMark(Graphics g, string from, Rectangle box)
         {
-            Color colour = SourceColour(from);
+            DrawSourceMark(g, from, box, SourceColour(from));
+        }
+
+        // In another colour: grey on a held row.
+        void DrawSourceMark(Graphics g, string from, Rectangle box, Color colour)
+        {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (GraphicsPath shape = Rounded(new RectangleF(box.X + 0.5f, box.Y + 0.5f, box.Width - 1, box.Height - 1), Math.Max(2f, box.Height / 4.5f)))
             {
@@ -4506,7 +4561,7 @@ namespace ForeverManager
             if (Blocked(a) != null) return 7;
             if (a.Problem != null) return 0;
             if (a.Tag != null && a.Missing) return 1;
-            if (a.Tag != null && a.UpdateWaits) return 2;
+            if (a.Tag != null && a.UpdateWaits && a.Held == null) return 2;     // a held one waits for nothing
             if (a.Tag != null && a.Latest != null && a.Latest.Skipped != null) return 3;
             if (a.Tag == null && a.Dev) return 4;
             if (a.Tag == null && a.Found != null) return 5;
@@ -4597,6 +4652,8 @@ namespace ForeverManager
         LinkLabel credit;
         bool pillHot, selfAsked;            // the mouse on the pill's arrow; its click began this check
         readonly ToolTip tips = new ToolTip();
+        readonly ContextMenuStrip rowMenu = new ContextMenuStrip();   // a row's right-click: Update or Reinstall, Hold this version or Release hold
+        int asksDone;                       // tests: the questions drawn so far (FUM_SHOT_ASKS)
         readonly System.Windows.Forms.Timer disarm = new System.Windows.Forms.Timer { Interval = 4000 };
 
         readonly ListView list = new DarkList();
@@ -5110,6 +5167,9 @@ namespace ForeverManager
                 Buttons();
             };
             list.MouseClick += ClickList;
+            // A row's menu (right-click, or the menu key on the row picked).
+            list.ContextMenuStrip = rowMenu;
+            rowMenu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs e) { e.Cancel = !FillRowMenu(); };
             list.MouseMove += delegate(object sender, MouseEventArgs e) { Hover(e.Location); };
             list.MouseLeave += delegate { Hover(new Point(-1, -1)); };
             disarm.Tick += delegate { Disarm(); };
@@ -5367,7 +5427,104 @@ namespace ForeverManager
         // What the Update all above the State column puts in: the updates that wait (none to install).
         List<TrackedAddon> Updatable()
         {
-            return addons == null ? new List<TrackedAddon>() : addons.FindAll(a => a.UpdateWaits && !a.Missing && Blocked(a) == null);
+            return Updatable(addons, false);
+        }
+
+        // The updates that wait: the ones Update all puts in, or (held) the held ones it leaves out.
+        public static List<TrackedAddon> Updatable(List<TrackedAddon> all, bool held)
+        {
+            return all == null ? new List<TrackedAddon>() : all.FindAll(a => a.UpdateWaits && !a.Missing && Blocked(a) == null && (a.Held != null) == held);
+        }
+
+        // The updates that go in by themselves (Auto update on), never a held one's.
+        public static List<TrackedAddon> AutoDue(List<TrackedAddon> all)
+        {
+            return all.FindAll(a => a.Auto && a.UpdateWaits && !a.Missing && a.Problem == null && a.Latest != null && Blocked(a) == null && a.Held == null);
+        }
+
+        // A version as the holds say it: "spoken:2.7.3", "v2.7.3": "2.7.3".
+        public static string Plain(TrackedAddon a, string tag)
+        {
+            if (SpokenServer.IsTag(tag)) return tag.Substring(SpokenServer.TagPrefix.Length);
+            string v = VersionText(a, tag ?? "");
+            return Regex.IsMatch(v, @"^[vV]\d") ? v.Substring(1) : v;
+        }
+
+        // What Update all or Install selected left out: "Skipped Spoken Quests Audio (held at 2.7.3)."; "" when nothing.
+        public static string SkippedWords(IEnumerable<TrackedAddon> left)
+        {
+            List<string> each = new List<string>();
+            foreach (TrackedAddon a in left)
+            {
+                Holds.Hold held = a.Held;
+                if (held != null) each.Add(a.Name + " (held at " + Plain(a, held.Tag) + ")");
+            }
+            return each.Count == 0 ? "" : "Skipped " + string.Join(", ", each.ToArray()) + ".";
+        }
+
+        // A question with two answers: Keep, the default (Enter, Esc, the window's ×), and Go.
+        public class Question
+        {
+            public string Head, Text, Keep, Go;
+        }
+
+        // Before a held one's Update or Reinstall: why it is held, then are you
+        // sure. None when it is not held, or when what goes in is the version held.
+        public static List<Question> HeldQuestions(TrackedAddon a, string act)
+        {
+            List<Question> asked = new List<Question>();
+            Holds.Hold held = a.Held;
+            if (held == null) return asked;
+            string have = Plain(a, held.Tag);
+            string fresh = a.Latest != null ? Plain(a, a.Latest.Tag) : a.Known != null ? Plain(a, a.Known) : null;
+            if (fresh != null && string.Equals(fresh, have, StringComparison.OrdinalIgnoreCase)) return asked;
+            string verb = act == "Reinstall" ? "Reinstall" : "Update";
+            asked.Add(new Question
+            {
+                Head = verb + " " + a.Name,
+                Text = a.Name + " is held at " + have + "." + (held.Why != null ? "\n\n" + held.Why : "") + "\n\n"
+                    + (verb == "Reinstall" ? "Reinstall puts in " + (fresh ?? "the newest version") + ", not " + have + "." : "Update to " + (fresh ?? "the newest version") + " anyway?"),
+                Keep = "Keep " + have,
+                Go = verb + " anyway"
+            });
+            asked.Add(new Question
+            {
+                Head = verb + " " + a.Name,
+                Text = "Are you sure? " + (a.SpokenIds != null ? "The old voices will be replaced." : a.Name + " " + have + " will be replaced" + (fresh != null ? " by " + fresh : "") + "."),
+                Keep = "Cancel",
+                Go = verb
+            });
+            return asked;
+        }
+
+        // Before a hold is released.
+        public static Question ReleaseQuestion(TrackedAddon a)
+        {
+            Holds.Hold held = a.Held;
+            string have = held != null ? Plain(a, held.Tag) : "";
+            bool newer = a.Tag != null && a.UpdateWaits;
+            return new Question
+            {
+                Head = "Release hold",
+                Text = "Release the hold on " + a.Name + " (" + have + ")?" + (held != null && held.Why != null ? "\n\n" + held.Why : "") + "\n\n"
+                    + (newer ? "It stays at " + Plain(a, a.Tag) + " for now; after this, Update all (and Auto update, when on) puts in " + Plain(a, a.Known) + "."
+                        : "After this, its updates go in as any other addon's."),
+                Keep = "Keep the hold",
+                Go = "Release"
+            };
+        }
+
+        // Questions asked one after the other (ask shows one, then says its
+        // answer: true for Go); go only after a Go to each, kept after a Keep.
+        public static void AskInTurn(List<Question> questions, Action<Question, Action<bool>> ask, Action go, Action kept)
+        {
+            if (questions.Count == 0) { go(); return; }
+            List<Question> rest = questions.Skip(1).ToList();
+            ask(questions[0], delegate(bool yes)
+            {
+                if (yes) AskInTurn(rest, ask, go, kept);
+                else if (kept != null) kept();
+            });
         }
 
         // The row of buttons above the list: Install selected over the Addon
@@ -5413,7 +5570,7 @@ namespace ForeverManager
             List<TrackedAddon> due = Updatable();
             if (busy || game == null || due.Count == 0) return;
             if (!GameOpenOk("Update")) return;
-            RunQueue(due, false);
+            RunQueue(due, false, SkippedWords(Updatable(addons, true)));
         }
 
         // A cell of a row, from the columns' widths (column 0's own bounds span the whole row).
@@ -5574,6 +5731,8 @@ namespace ForeverManager
                 e.Graphics.FillRectangle(back, cell);
             Rectangle text = new Rectangle(cell.X + S(10), cell.Y, cell.Width - S(14), cell.Height);
             TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+            // Held at its version: the row in grey, a HELD tag after its Latest.
+            bool held = a.Held != null;
             switch (e.ColumnIndex)
             {
                 case 0:
@@ -5588,7 +5747,7 @@ namespace ForeverManager
                         if (on) Check(e.Graphics, box, tone);
                         text = new Rectangle(box.Right + S(8), text.Y, Math.Max(0, text.Right - box.Right - S(8)), text.Height);
                         Size name = TextRenderer.MeasureText(e.Graphics, a.Name, bold, text.Size, flags);
-                        TextRenderer.DrawText(e.Graphics, a.Name, bold, text, CText, flags);
+                        TextRenderer.DrawText(e.Graphics, a.Name, bold, text, held ? CDim : CText, flags);
                         int after = name.Width + S(2);
                         // A dev copy in AddOns (none of its releases): a tag after the name.
                         if (a.Dev && a.Tag == null)
@@ -5609,26 +5768,42 @@ namespace ForeverManager
                 case ColSource:
                     {
                         string from = SourceWord(a);
-                        DrawTag(e.Graphics, from, TagBox(e.Graphics, from, text.X, cell), a.FromSpoken ? CSpoken : a.FromCurse ? CCurse : a.Private ? CGold : CGitHub);
+                        DrawTag(e.Graphics, from, TagBox(e.Graphics, from, text.X, cell), held ? CDim : a.FromSpoken ? CSpoken : a.FromCurse ? CCurse : a.Private ? CGold : CGitHub);
                         break;
                     }
                 case ColInstalled:
-                    TextRenderer.DrawText(e.Graphics, a.Tag != null ? VersionText(a, a.Tag) : a.Dev ? (a.Found != null && a.Found != "?" ? a.Found + " (dev)" : "dev copy") : (a.Found != null ? a.Found + " (by hand)" : "-"), Font, text, a.Tag != null ? CText : a.Dev ? CDev : CDim, flags);
+                    TextRenderer.DrawText(e.Graphics, a.Tag != null ? VersionText(a, a.Tag) : a.Dev ? (a.Found != null && a.Found != "?" ? a.Found + " (dev)" : "dev copy") : (a.Found != null ? a.Found + " (by hand)" : "-"), Font, text, held ? CDim : a.Tag != null ? CText : a.Dev ? CDev : CDim, flags);
                     break;
                 case ColLatest:
                     {
                         // Where the newest comes from, a mark before it; the version
                         // gold and bold when it is an update for the one installed.
+                        // Held: grey, and a HELD tag after it (its room kept first).
                         string from = a.Known != null ? LatestFrom(a) : null;
                         Rectangle words = text;
                         if (from != null)
                         {
                             int side = S(13);
-                            DrawSourceMark(e.Graphics, from, new Rectangle(text.X, cell.Y + (cell.Height - side) / 2, side, side));
+                            Rectangle mark = new Rectangle(text.X, cell.Y + (cell.Height - side) / 2, side, side);
+                            if (held) DrawSourceMark(e.Graphics, from, mark, CDim);
+                            else DrawSourceMark(e.Graphics, from, mark);
                             words = new Rectangle(text.X + side + S(5), text.Y, Math.Max(0, text.Width - side - S(5)), text.Height);
                         }
-                        bool due = a.UpdateWaits && !a.Missing;
-                        TextRenderer.DrawText(e.Graphics, a.Known != null ? VersionText(a, a.Known) : "-", due ? bold : Font, words, due ? CGold : CText, flags);
+                        bool due = a.UpdateWaits && !a.Missing && !held;
+                        string version = a.Known != null ? VersionText(a, a.Known) : "-";
+                        if (held)
+                        {
+                            // A tag a little tighter than TagBox's, so "v3.0.0 HELD" fits the column's usual width.
+                            Size said = TextRenderer.MeasureText(e.Graphics, "HELD", small, new Size(int.MaxValue, cell.Height), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                            Size tagSize = new Size(said.Width + S(8), said.Height + S(4));
+                            int room = Math.Max(0, words.Width - tagSize.Width - S(4));
+                            // Measured as it is drawn (with its padding), or it would end in "...".
+                            int wide = Math.Min(room, TextRenderer.MeasureText(e.Graphics, version, Font, new Size(int.MaxValue, cell.Height), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width);
+                            TextRenderer.DrawText(e.Graphics, version, Font, new Rectangle(words.X, words.Y, wide, words.Height), CDim, flags);
+                            DrawTag(e.Graphics, "HELD", new Rectangle(new Point(words.X + wide + S(4), cell.Y + (cell.Height - tagSize.Height) / 2), tagSize), CHeld);
+                            break;
+                        }
+                        TextRenderer.DrawText(e.Graphics, version, due ? bold : Font, words, due ? CGold : CText, flags);
                         break;
                     }
                 case ColState:
@@ -5641,29 +5816,31 @@ namespace ForeverManager
                         string act = RowAction(a);
                         if (act != null)
                         {
-                            DrawButton(e.Graphics, act, RowChip(cell, act), act == "Update" ? CGold : CRed, !busy, hoverUpdate == a);
+                            // Held: grey, still a button (it asks twice before it goes).
+                            DrawButton(e.Graphics, act, RowChip(cell, act), held ? CDim : act == "Update" ? CGold : CRed, !busy, hoverUpdate == a);
                             break;
                         }
                         Color colour;
                         string said = StateOf(a, out colour);
-                        TextRenderer.DrawText(e.Graphics, said, Font, text, colour, flags);
+                        TextRenderer.DrawText(e.Graphics, said, Font, text, held ? CDim : colour, flags);
                         break;
                     }
                 case ColUpdated:
                     {
                         // Just changed (today, yesterday): bright; the rest dim.
                         string ago = a.Tag != null ? Ago(a.InstalledAt, DateTime.Now) : "-";
-                        TextRenderer.DrawText(e.Graphics, ago, Font, text, ago == "today" ? CAccent : ago == "yesterday" ? CText : CDim, flags);
+                        TextRenderer.DrawText(e.Graphics, ago, Font, text, held ? CDim : ago == "today" ? CAccent : ago == "yesterday" ? CText : CDim, flags);
                         break;
                     }
                 case ColAuto:
                     {
                         int size = S(14);
                         Rectangle box = new Rectangle(text.X, cell.Y + (cell.Height - size) / 2, size, size);
+                        Color on = held ? CDim : CAccent;
                         using (SolidBrush well = new SolidBrush(CBack)) e.Graphics.FillRectangle(well, box);
-                        using (Pen rim = new Pen(a.Auto ? CAccent : CLine)) e.Graphics.DrawRectangle(rim, box);
-                        if (a.Auto) Check(e.Graphics, box, CAccent);
-                        TextRenderer.DrawText(e.Graphics, a.Auto ? "On" : "Off", small, new Rectangle(box.Right + S(6), cell.Y, cell.Width, cell.Height), a.Auto ? CText : CDim, flags);
+                        using (Pen rim = new Pen(a.Auto ? on : CLine)) e.Graphics.DrawRectangle(rim, box);
+                        if (a.Auto) Check(e.Graphics, box, on);
+                        TextRenderer.DrawText(e.Graphics, a.Auto ? "On" : "Off", small, new Rectangle(box.Right + S(6), cell.Y, cell.Width, cell.Height), a.Auto && !held ? CText : CDim, flags);
                         break;
                     }
                 case ColCross:
@@ -5722,7 +5899,13 @@ namespace ForeverManager
         // Ticked and not in AddOns yet: what Install selected puts in.
         List<TrackedAddon> ToInstall()
         {
-            return addons.FindAll(a => a.Tag == null && Ticked(a) && Blocked(a) == null);
+            return ToInstall(addons, false);
+        }
+
+        // The same, or (held) the held ones it leaves out.
+        public static List<TrackedAddon> ToInstall(List<TrackedAddon> all, bool held)
+        {
+            return all.FindAll(a => a.Tag == null && Ticked(a) && Blocked(a) == null && (a.Held != null) == held);
         }
 
         // Why it cannot go in now; null when it can.
@@ -5776,8 +5959,7 @@ namespace ForeverManager
             string act = row == null ? null : RowAction(row);
             if (act != null && e.Button == MouseButtons.Left && RowChip(CellOf(hit.Item, ColState), act).Contains(e.Location))
             {
-                if (busy || game == null) return;
-                if (Trust(row) && GameOpenOk(act)) Install(row, false, null);
+                RowGo(row, act);
                 return;
             }
             if (hit.Item != null && row == null)
@@ -5820,6 +6002,138 @@ namespace ForeverManager
             Buttons();
             long size = a.Latest != null ? a.Latest.Size : -1;
             Status(a.Want ? a.Name + " is selected: Install selected puts it in" + (size > 0 ? " (" + Bytes(size) + ")." : ".") : a.Name + " is not selected: Install selected skips it.");
+        }
+
+        // A row's Update or Reinstall (its button, or its menu): a held one asks twice first.
+        void RowGo(TrackedAddon a, string act)
+        {
+            if (busy || game == null || a == null) return;
+            Holds.Hold held = a.Held;
+            AskInTurn(HeldQuestions(a, act), Confirm, delegate
+            {
+                if (busy) return;
+                if (Trust(a) && GameOpenOk(act)) Install(a, false, null);
+            }, delegate { Status("Kept " + a.Name + " at " + Plain(a, held.Tag) + ".", CDim); });
+        }
+
+        // The row's menu, for the row under the mouse (the menu key: the row
+        // picked). False when it has nothing to offer.
+        bool FillRowMenu()
+        {
+            rowMenu.Items.Clear();
+            if (busy || addons == null) return false;
+            Point at = list.PointToClient(Cursor.Position);
+            TrackedAddon a;
+            if (list.ClientRectangle.Contains(at))
+            {
+                ListViewItem item = list.GetItemAt(at.X, at.Y);
+                a = item == null ? null : item.Tag as TrackedAddon;
+                if (a != null && !item.Selected) item.Selected = true;
+            }
+            else a = Picked();
+            if (a == null) return false;
+            Disarm();
+            string act = RowAction(a);
+            if (act != null && game != null) rowMenu.Items.Add(act, null, delegate { RowGo(a, act); });
+            if (a.Held != null) rowMenu.Items.Add("Release hold", null, delegate { ReleaseRow(a); });
+            else if (a.Tag != null) rowMenu.Items.Add("Hold this version", null, delegate { HoldRow(a); });
+            return rowMenu.Items.Count > 0;
+        }
+
+        // Held at the version installed: Update all, Install selected and Auto update leave it.
+        void HoldRow(TrackedAddon a)
+        {
+            if (a == null || a.Tag == null || busy) return;
+            Holds.Set(a, a.Tag, null);
+            waiting.Remove(a);
+            Fill();
+            Status(a.Name + " is held at " + Plain(a, a.Tag) + ": Update all, Install selected and Auto update leave it as it is.", CDim);
+            Core.Log("hold " + a.Key + " at " + a.Tag);
+        }
+
+        // The hold let go, after a yes.
+        void ReleaseRow(TrackedAddon a)
+        {
+            if (a == null || a.Held == null || busy) return;
+            string have = Plain(a, a.Held.Tag);
+            Confirm(ReleaseQuestion(a), delegate(bool yes)
+            {
+                if (!yes) { Status(a.Name + " stays held at " + have + ".", CDim); return; }
+                Holds.Release(a);
+                Fill();
+                bool newer = a.Tag != null && a.UpdateWaits;
+                Status(a.Name + " is no longer held" + (newer ? ": Update all puts in " + Plain(a, a.Known) + "." : "."), newer ? CGold : CDim);
+                Core.Log("hold " + a.Key + " released (was at " + have + ")");
+            });
+        }
+
+        // A question of two buttons in this window's look, Keep the default
+        // (Enter, Esc and the ×): then(true) after Go. Tests
+        // (FUM_SHOT_ASKS="<png>|go,<png>|keep"): each question in turn drawn
+        // into its file off screen, without the focus, and answered so; one
+        // past the list answered Keep, not shown.
+        void Confirm(Question q, Action<bool> then)
+        {
+            string[] shot = null;
+            if (shotMode)
+            {
+                string[] given = Core.Env("FUM_SHOT_ASKS").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                if (asksDone < given.Length) shot = given[asksDone].Split('|');
+                asksDone++;
+                if (shot == null || shot.Length != 2) { then(false); return; }
+            }
+            QuietForm ask = new QuietForm { Quiet = shot != null };
+            ask.Text = q.Head;
+            ask.FormBorderStyle = FormBorderStyle.FixedDialog;
+            ask.StartPosition = FormStartPosition.CenterParent;
+            ask.MinimizeBox = ask.MaximizeBox = false;
+            ask.ShowIcon = false;
+            ask.ShowInTaskbar = false;
+            ask.BackColor = CBack;
+            ask.ForeColor = CText;
+            ask.Font = Font;
+            ask.AutoScaleMode = AutoScaleMode.None;
+            int width = S(480), pad = S(18);
+            Size need = TextRenderer.MeasureText(q.Text, Font, new Size(width - 2 * pad, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            Label words = new Label { Text = q.Text, AutoSize = false, UseMnemonic = false, Location = new Point(pad, pad), Size = new Size(width - 2 * pad, need.Height + S(4)) };
+            ask.Controls.Add(words);
+            Button keep = new Button(), go = new Button();
+            Style(keep, q.Keep, 0, 0, 100, ask);
+            Style(go, q.Go, 0, 0, 100, ask);
+            Tone(keep, CAccent);
+            int top = words.Bottom + S(16), h = S(30);
+            int goWidth = Math.Max(S(96), Fit(go)), keepWidth = Math.Max(S(96), Fit(keep));
+            go.SetBounds(width - pad - goWidth, top, goWidth, h);
+            keep.SetBounds(go.Left - S(10) - keepWidth, top, keepWidth, h);
+            ask.ClientSize = new Size(width, top + h + pad);
+            keep.DialogResult = DialogResult.Cancel;
+            go.DialogResult = DialogResult.OK;
+            ask.AcceptButton = keep;
+            ask.CancelButton = keep;
+            ask.ActiveControl = keep;
+            ask.HandleCreated += delegate { int dark = 1; try { Native.DwmSetWindowAttribute(ask.Handle, 20, ref dark, 4); } catch { } };
+            if (shot != null)
+            {
+                ask.StartPosition = FormStartPosition.Manual;
+                ask.Location = new Point(-S(3000), S(40));
+                bool yes = shot[1] == "go";
+                System.Windows.Forms.Timer later = new System.Windows.Forms.Timer { Interval = 500 };
+                ask.Shown += delegate { later.Start(); };
+                later.Tick += delegate
+                {
+                    later.Stop();
+                    Draw(ask, shot[0]);
+                    ask.Close();
+                    ask.Dispose();
+                    then(yes);
+                };
+                // Shown without taking the focus: never in front of what the user is doing.
+                ask.Show();
+                return;
+            }
+            bool answer;
+            using (ask) answer = ask.ShowDialog(this) == DialogResult.OK;
+            then(answer);
         }
 
         string AddOns() { return Game.AddOns(game); }
@@ -6038,6 +6352,10 @@ namespace ForeverManager
             else if (a.Private) repoLink.Text = "Forever pack  ·  " + (a.ZipPattern ?? a.Repo);
             else repoLink.Text = "github.com/" + a.Repo;
             repoLink.Enabled = !a.Private;
+            // Held: why, first (the panel has room for three lines).
+            Holds.Hold held = a.Held;
+            if (held != null)
+                lines.Add("Held at " + Plain(a, held.Tag) + ". " + (held.Why ?? "Update all, Install selected and Auto update leave it as it is; right-click it to release the hold."));
             string why = Blocked(a);
             if (why != null) lines.Add(why + ": its project stays on the list, not checked.");
             if (a.Problem != null) lines.Add("Last check failed: " + a.Problem + ".");
@@ -6261,7 +6579,11 @@ namespace ForeverManager
                 string ready = SelfUpdate.Ready(selfExe);
                 if (ready != null && ready != selfReady) { selfReady = ready; toldUpdate = false; }
                 ShowSelf();
-                int fails = addons.Count(a => a.Problem != null), updates = addons.Count(a => a.UpdateWaits);
+                // A held one's update is not one that waits: said apart, after.
+                int fails = addons.Count(a => a.Problem != null), updates = addons.Count(a => a.UpdateWaits && a.Held == null);
+                List<TrackedAddon> heldBack = Updatable(addons, true);
+                string heldSaid = heldBack.Count == 0 ? "" : heldBack.Count == 1 ? " " + heldBack[0].Name + " is held at " + Plain(heldBack[0], heldBack[0].Held.Tag) + "."
+                    : " " + heldBack.Count + " addons with an update are held (see each one).";
                 List<TrackedAddon> skipped = addons.FindAll(a => a.Tag != null && a.Latest != null && a.Latest.Skipped != null);
                 // Asked by the pill's arrow: said of the Manager first.
                 if (askedSelf && selfFail != null) Status("The check for a new " + Core.Name + " failed: " + selfFail + ".", CRed);
@@ -6272,7 +6594,7 @@ namespace ForeverManager
                 else if (packProblem != null && manual) Status("The Forever pack's list did not come: " + packProblem + " (the copy kept is in use).", CRed);
                 else if (joined.Count > 0 && addons.Exists(a => a.Tag != null))
                     Status("New in the Forever pack: " + string.Join(", ", joined.Select(a => a.Name).ToArray()) + "." + (joined.Exists(Ticked) ? " Install selected puts in the ticked ones." : ""), CGold);
-                else if (updates > 0) Status(updates == 1 ? "An update is out." : updates + " updates are out.", CGold);
+                else if (updates > 0) Status((updates == 1 ? "An update is out." : updates + " updates are out.") + heldSaid, CGold);
                 else if (skipped.Count > 0)
                     Status("Checked at " + DateTime.Now.ToString("HH:mm") + ". " + (skipped.Count == 1
                         ? skipped[0].Name + ": " + skipped[0].Latest.SkippedWhy + "; " + VersionText(skipped[0], skipped[0].Latest.Tag) + " is the newest that can be installed."
@@ -6285,7 +6607,7 @@ namespace ForeverManager
                         ? "Install selected puts in the " + ticked.Count + " ticked addons" + (size > 0 ? " (" + Bytes(size) + ")" : "") + "."
                         : "tick an addon and click Install selected."), CDim);
                 }
-                else Status("Checked at " + DateTime.Now.ToString("HH:mm") + ": everything installed is up to date.", CDim);
+                else Status("Checked at " + DateTime.Now.ToString("HH:mm") + ": everything installed is up to date." + heldSaid, CDim);
                 if (!AutoUpdates()) ShotIfAsked();
             }, null);
         }
@@ -6447,10 +6769,10 @@ namespace ForeverManager
         bool AutoUpdates()
         {
             if (game == null) return false;
-            List<TrackedAddon> due = addons.FindAll(a => a.Auto && a.UpdateWaits && !a.Missing && a.Problem == null && a.Latest != null && Blocked(a) == null);
+            List<TrackedAddon> due = AutoDue(addons);
             if (Core.Env("FUM_SHOT_INSTALL") == "1")
                 // Tests: what Install selected would put in (a ticked one), and nothing else.
-                due.AddRange(addons.FindAll(a => a.Tag == null && !a.Dev && a.Latest != null && Ticked(a) && Blocked(a) == null && !due.Contains(a)));
+                due.AddRange(addons.FindAll(a => a.Tag == null && !a.Dev && a.Latest != null && Ticked(a) && Blocked(a) == null && a.Held == null && !due.Contains(a)));
             if (due.Count == 0) return false;
             if (Game.Running(game))
             {
@@ -6472,17 +6794,29 @@ namespace ForeverManager
             if (closedSince == DateTime.MinValue) { closedSince = DateTime.Now; return; }
             if ((DateTime.Now - closedSince).TotalSeconds < 8 || busy) return;
             watch.Stop();
-            List<TrackedAddon> due = new List<TrackedAddon>(waiting);
+            // One held while it waited stays as it is.
+            List<TrackedAddon> due = waiting.FindAll(a => a.Held == null);
             waiting.Clear();
             RunQueue(due, true);
         }
 
         void RunQueue(List<TrackedAddon> queue, bool quiet)
         {
-            if (queue.Count == 0) { ShotIfAsked(); return; }
+            RunQueue(queue, quiet, null);
+        }
+
+        // After: said at the end of the status line once the queue is done (the held ones it skipped).
+        void RunQueue(List<TrackedAddon> queue, bool quiet, string after)
+        {
+            if (queue.Count == 0)
+            {
+                if (!string.IsNullOrEmpty(after)) Status(status.Text == "" ? after : status.Text + "  " + after, status.ForeColor);
+                ShotIfAsked();
+                return;
+            }
             TrackedAddon a = queue[0];
             queue.RemoveAt(0);
-            Install(a, quiet, delegate { RunQueue(queue, quiet); });
+            Install(a, quiet, delegate { RunQueue(queue, quiet, after); });
         }
 
         // Where it comes from, said before it goes in.
@@ -6522,7 +6856,7 @@ namespace ForeverManager
             List<TrackedAddon> fresh = ToInstall();
             if (busy || fresh.Count == 0 || game == null) return;
             if (!TrustAll(fresh) || !GameOpenOk("Install")) return;
-            RunQueue(fresh, false);
+            RunQueue(fresh, false, SkippedWords(ToInstall(addons, true)));
         }
 
         // One yes for all the new ones Install selected puts in, with what they are and how big.
@@ -6640,8 +6974,13 @@ namespace ForeverManager
                 a.InstalledAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
                 if (!addons.Contains(a)) addons.Add(a);
                 Store.Save(addons);
+                // Held, and another version went in (after its two yeses): the hold no longer says what AddOns has.
+                Holds.Hold held = a.Held;
+                bool freed = held != null && !string.Equals(Plain(a, held.Tag), Plain(a, r.Tag), StringComparison.OrdinalIgnoreCase);
+                if (freed) { Holds.Release(a); Core.Log("hold " + a.Key + " released: " + r.Tag + " went in"); }
                 Fill();
                 string said = a.Name + " " + VersionText(a, r.Tag) + (updated ? " is in: " : " installed: ") + placed.Folders.Length + " folder(s) in AddOns."
+                    + (freed ? " Its hold at " + Plain(a, held.Tag) + " is released." : "")
                     + (placed.Kept != null ? " " + placed.Kept.Length + " folder(s) already in AddOns and not put there by " + Core.Name + " were left as they are (" + string.Join(", ", placed.Kept) + ")." : "")
                     + (placed.Skipped > 0 ? " " + placed.Skipped + " file(s) that are not addon files were left out." : "")
                     + (placed.Left != null ? " The old copy could not go to the Recycle Bin; it is in " + placed.Left + "." : "")
@@ -7004,7 +7343,9 @@ namespace ForeverManager
             // "-|all" the Update all above the State column, "-|installsel" and
             // "-|uninstallsel" Install and Uninstall selected (no question),
             // "<name>|cross" its × twice, "<name>|cross1" once, through the
-            // list's own click (the picture waits for the work it starts).
+            // list's own click (the picture waits for the work it starts);
+            // "<name>|hold" and "<name>|release" its menu's Hold this version
+            // and Release hold (a held one's questions: FUM_SHOT_ASKS, see Confirm).
             // FUM_SHOT_DRAG: lines after titles moved, one after the other ("0|-60,3|40":
             // the one after Addon 60 to the left, then the one after Latest 40 to the right).
             foreach (string move in Core.Env("FUM_SHOT_DRAG").Split(','))
@@ -7026,14 +7367,16 @@ namespace ForeverManager
             ListViewItem target = click.Length == 2 ? list.Items.Cast<ListViewItem>().FirstOrDefault(i => i.Tag != null && ((TrackedAddon)i.Tag).Name == click[0]) : null;
             if (click.Length == 2 && click[1] == "all") topUpdate.PerformClick();
             // Without their questions: what they put in and take out.
-            if (click.Length == 2 && click[1] == "installsel") RunQueue(ToInstall(), false);
+            if (click.Length == 2 && click[1] == "installsel") RunQueue(ToInstall(), false, SkippedWords(ToInstall(addons, true)));
             if (click.Length == 2 && click[1] == "uninstallsel") UninstallQueue(ToUninstall(), 0);
             // "-|old": the band's Uninstall the old version, without its question.
             if (click.Length == 2 && click[1] == "old") MoveOld(oldFolders);
             // "-|oldbackup": the band's Delete backup, without its question.
             if (click.Length == 2 && click[1] == "oldbackup") RemoveOldBackup();
             bool bulk = click.Length == 2 && (click[1] == "all" || click[1] == "installsel" || click[1] == "uninstallsel" || click[1] == "old" || click[1] == "oldbackup");
-            if (target != null && !bulk)
+            if (target != null && click[1] == "hold") HoldRow((TrackedAddon)target.Tag);
+            else if (target != null && click[1] == "release") ReleaseRow((TrackedAddon)target.Tag);
+            else if (target != null && !bulk)
             {
                 Rectangle spot = click[1] == "update" ? RowChip(CellOf(target, ColState), RowAction((TrackedAddon)target.Tag) ?? "Update") : CrossBox(CellOf(target, ColCross));
                 MouseEventArgs at = new MouseEventArgs(MouseButtons.Left, 1, spot.X + spot.Width / 2, spot.Y + spot.Height / 2, 0);
